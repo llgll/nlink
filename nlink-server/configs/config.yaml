@@ -1,0 +1,79 @@
+server:
+  port: 8081
+  http_port: 8082
+  name: "nlink-server"
+  version: "1.0.0"
+
+network:
+  quic_port: 8080
+  idle_timeout: 60s
+  max_connections: 2000
+  tls:
+    cert_file: "./certs/server.crt"
+    key_file: "./certs/server.key"
+
+worker_pool:
+  worker_count: 30
+  queue_capacity: 1500
+  task_timeout: 3s
+
+database:
+  driver: "mysql"
+  host: "10.2.3.160"
+  port: 13306
+  database: "nlink"
+  username: "nlink"
+  password: "WBQChdTBHmrhaPRn"
+  max_open_conns: 50
+  max_idle_conns: 20
+  conn_max_lifetime: 300s
+
+cache:
+  heartbeat_timeout: 9s
+  ip_recycle_interval: 30m
+
+user:
+  max_devices: 10
+  token_default_permanent: true
+
+p2p:
+  hole_punch_timeout: 10s
+  max_retry: 3
+  on_demand: true
+
+relay:
+  enable: true
+  bandwidth_limit: "10Mbps"
+  limit_per_user: true
+
+port_forward:
+  enable: true
+  max_rules_per_user: 50
+  max_conns_per_rule: 100
+  batch_punch:
+    enabled: true
+    max_concurrent: 5
+    punch_timeout: 10s
+    punch_retry: 3
+    retry_interval: 30s
+  quic:
+    max_idle_timeout: 300s
+    max_stream_per_conn: 100
+    keep_alive_period: 10s
+    handshake_timeout: 10s
+    max_incoming_streams: 100
+  tunnel:
+    heartbeat_interval: 15s
+    heartbeat_timeout: 45s
+    idle_timeout: 300s
+    reconnect_interval: 10s
+    max_reconnect: 5
+  conn_idle_timeout: 300s
+
+log:
+  level: "info"
+  output: "./logs/server.log"
+  max_size: 100
+  max_backups: 10
+  max_age: 30
+  compress: true

@@ -1,0 +1,239 @@
+package repository
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+
+	"github.com/nlink/nlink-server/internal/domain"
+)
+
+// PortForwardRepository defines the interface for port forwarding rule data access.
+type PortForwardRepository interface {
+	Create(ctx context.Context, rule *domain.PortForwardRule) error
+	GetByID(ctx context.Context, id int64) (*domain.PortForwardRule, error)
+	GetByUserID(ctx context.Context, userID int64) ([]*domain.PortForwardRule, error)
+	GetBySourceDeviceID(ctx context.Context, sourceDeviceID int64) ([]*domain.PortForwardRule, error)
+	GetByTargetDeviceID(ctx context.Context, targetDeviceID int64) ([]*domain.PortForwardRule, error)
+	Update(ctx context.Context, rule *domain.PortForwardRule) error
+	Delete(ctx context.Context, id int64) error
+	ListEnabled(ctx context.Context) ([]*domain.PortForwardRule, error)
+}
+
+// portForwardRepo implements PortForwardRepository using MySQL.
+type portForwardRepo struct {
+	db *DB
+}
+
+// NewPortForwardRepository creates a new PortForwardRepository backed by MySQL.
+func NewPortForwardRepository(db *DB) PortForwardRepository {
+	return &portForwardRepo{db: db}
+}
+
+func (r *portForwardRepo) Create(ctx context.Context, rule *domain.PortForwardRule) error {
+	query := `INSERT INTO nl_port_forward_rules (user_id, rule_name, source_device_id, target_device_id,
+		protocol, local_port, target_port, status, created_at, updated_at, deleted_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+	now := time.Now()
+	rule.CreatedAt = now
+	rule.UpdatedAt = now
+
+	result, err := r.db.ExecContext(ctx, query,
+		rule.UserID,
+		rule.RuleName,
+		rule.SourceDeviceID,
+		rule.TargetDeviceID,
+		rule.Protocol,
+		rule.LocalPort,
+		rule.TargetPort,
+		rule.Status,
+		rule.CreatedAt,
+		rule.UpdatedAt,
+		rule.DeletedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create port forward rule: %w", err)
+	}
+
+	id, err := result.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("failed to get last insert id: %w", err)
+	}
+	rule.ID = id
+
+	return nil
+}
+
+func (r *portForwardRepo) GetByID(ctx context.Context, id int64) (*domain.PortForwardRule, error) {
+	query := `SELECT id, user_id, rule_name, source_device_id, target_device_id,
+		protocol, local_port, target_port, status, created_at, updated_at, deleted_at
+		FROM nl_port_forward_rules WHERE id = ? AND deleted_at IS NULL`
+
+	rule := &domain.PortForwardRule{}
+	err := r.db.QueryRowContext(ctx, query, id).Scan(
+		&rule.ID,
+		&rule.UserID,
+		&rule.RuleName,
+		&rule.SourceDeviceID,
+		&rule.TargetDeviceID,
+		&rule.Protocol,
+		&rule.LocalPort,
+		&rule.TargetPort,
+		&rule.Status,
+		&rule.CreatedAt,
+		&rule.UpdatedAt,
+		&rule.DeletedAt,
+	)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get port forward rule by id: %w", err)
+	}
+
+	return rule, nil
+}
+
+func (r *portForwardRepo) GetByUserID(ctx context.Context, userID int64) ([]*domain.PortForwardRule, error) {
+	query := `SELECT id, user_id, rule_name, source_device_id, target_device_id,
+		protocol, local_port, target_port, status, created_at, updated_at, deleted_at
+		FROM nl_port_forward_rules WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC`
+
+	rows, err := r.db.QueryContext(ctx, query, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get port forward rules by user id: %w", err)
+	}
+	defer rows.Close()
+
+	return r.scanRows(rows)
+}
+
+func (r *portForwardRepo) GetBySourceDeviceID(ctx context.Context, sourceDeviceID int64) ([]*domain.PortForwardRule, error) {
+	query := `SELECT id, user_id, rule_name, source_device_id, target_device_id,
+		protocol, local_port, target_port, status, created_at, updated_at, deleted_at
+		FROM nl_port_forward_rules WHERE source_device_id = ? AND deleted_at IS NULL ORDER BY created_at DESC`
+
+	rows, err := r.db.QueryContext(ctx, query, sourceDeviceID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get port forward rules by source device id: %w", err)
+	}
+	defer rows.Close()
+
+	return r.scanRows(rows)
+}
+
+func (r *portForwardRepo) GetByTargetDeviceID(ctx context.Context, targetDeviceID int64) ([]*domain.PortForwardRule, error) {
+	query := `SELECT id, user_id, rule_name, source_device_id, target_device_id,
+		protocol, local_port, target_port, status, created_at, updated_at, deleted_at
+		FROM nl_port_forward_rules WHERE target_device_id = ? AND deleted_at IS NULL ORDER BY created_at DESC`
+
+	rows, err := r.db.QueryContext(ctx, query, targetDeviceID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get port forward rules by target device id: %w", err)
+	}
+	defer rows.Close()
+
+	return r.scanRows(rows)
+}
+
+func (r *portForwardRepo) Update(ctx context.Context, rule *domain.PortForwardRule) error {
+	query := `UPDATE nl_port_forward_rules SET rule_name = ?, source_device_id = ?, target_device_id = ?,
+		protocol = ?, local_port = ?, target_port = ?, status = ?, updated_at = ?
+		WHERE id = ? AND deleted_at IS NULL`
+
+	rule.UpdatedAt = time.Now()
+
+	result, err := r.db.ExecContext(ctx, query,
+		rule.RuleName,
+		rule.SourceDeviceID,
+		rule.TargetDeviceID,
+		rule.Protocol,
+		rule.LocalPort,
+		rule.TargetPort,
+		rule.Status,
+		rule.UpdatedAt,
+		rule.ID,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update port forward rule: %w", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("port forward rule not found: %d", rule.ID)
+	}
+
+	return nil
+}
+
+func (r *portForwardRepo) Delete(ctx context.Context, id int64) error {
+	query := `UPDATE nl_port_forward_rules SET deleted_at = ?, updated_at = ?
+		WHERE id = ? AND deleted_at IS NULL`
+
+	now := time.Now()
+
+	result, err := r.db.ExecContext(ctx, query, now, now, id)
+	if err != nil {
+		return fmt.Errorf("failed to delete port forward rule: %w", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("port forward rule not found: %d", id)
+	}
+
+	return nil
+}
+
+func (r *portForwardRepo) ListEnabled(ctx context.Context) ([]*domain.PortForwardRule, error) {
+	query := `SELECT id, user_id, rule_name, source_device_id, target_device_id,
+		protocol, local_port, target_port, status, created_at, updated_at, deleted_at
+		FROM nl_port_forward_rules WHERE status = ? AND deleted_at IS NULL ORDER BY created_at DESC`
+
+	rows, err := r.db.QueryContext(ctx, query, domain.PortForwardStatusEnabled)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list enabled port forward rules: %w", err)
+	}
+	defer rows.Close()
+
+	return r.scanRows(rows)
+}
+
+// scanRows scans all rows from the result set into a slice of PortForwardRule.
+func (r *portForwardRepo) scanRows(rows *sql.Rows) ([]*domain.PortForwardRule, error) {
+	var rules []*domain.PortForwardRule
+	for rows.Next() {
+		rule := &domain.PortForwardRule{}
+		if err := rows.Scan(
+			&rule.ID,
+			&rule.UserID,
+			&rule.RuleName,
+			&rule.SourceDeviceID,
+			&rule.TargetDeviceID,
+			&rule.Protocol,
+			&rule.LocalPort,
+			&rule.TargetPort,
+			&rule.Status,
+			&rule.CreatedAt,
+			&rule.UpdatedAt,
+			&rule.DeletedAt,
+		); err != nil {
+			return nil, fmt.Errorf("failed to scan port forward rule row: %w", err)
+		}
+		rules = append(rules, rule)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating port forward rule rows: %w", err)
+	}
+
+	return rules, nil
+}

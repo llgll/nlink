@@ -1,0 +1,23 @@
+# Binaries
+bin/
+*.exe
+
+# Logs
+logs/
+*.log
+
+# Environment variables
+.env
+
+# Private keys
+certs/*.key
+
+# Vendor directory
+vendor/
+
+# Temporary files
+tmp/
+
+# IDEs
+.idea/
+.vscode/

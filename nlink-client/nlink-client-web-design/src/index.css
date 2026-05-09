@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Work Sans", ui-monospace, SFMono-Regular, monospace;
+  
+  --color-primary: #005cae;
+  --color-primary-container: #0074da;
+  --color-on-primary-container: #fefcff;
+  --color-primary-fixed: #d5e3ff;
+  --color-primary-fixed-dim: #a7c8ff;
+  
+  --color-secondary: #006d33;
+  --color-secondary-container: #66ff95;
+  --color-on-secondary-container: #007437;
+  
+  --color-tertiary: #bb0018;
+  --color-tertiary-container: #ea0222;
+  
+  --color-background: #f7f8fa;
+  --color-surface: #faf9fa;
+  --color-surface-dim: #dadadb;
+  --color-surface-bright: #faf9fa;
+  --color-surface-container-lowest: #ffffff;
+  --color-surface-container-low: #f4f3f4;
+  --color-surface-container: #eeeeee;
+  --color-surface-container-high: #e8e8e9;
+  --color-surface-container-highest: #e3e2e3;
+  
+  --color-on-surface: #1a1c1d;
+  --color-on-surface-variant: #404753;
+  --color-outline: #717785;
+  --color-outline-variant: #c0c6d6;
+  
+  --color-error: #ba1a1a;
+  --color-error-container: #ffdad6;
+  
+  --radius-xl: 0.75rem;
+  --radius-full: 9999px;
+}
+
+@layer base {
+  body {
+    @apply bg-background text-on-surface font-sans antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.material-symbols-outlined {
+  font-family: 'Material Symbols Outlined';
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+}
+
+.safe-area-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Custom shadow for cards to match prototype sub-surface look */
+.card-shadow {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}

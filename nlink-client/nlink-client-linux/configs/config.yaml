@@ -1,0 +1,28 @@
+client:
+  device_alias: "my-server"
+  auto_start: true
+
+server:
+  signal_url: "wss://signal.nlink.com:8080"
+  reconnect_interval: 1
+  max_reconnect_interval: 30
+
+auth:
+  token: ""
+
+network:
+  virtual_ip: ""
+  subnet: "10.200.0.0/16"
+  mtu: 1400
+
+p2p:
+  enable_udp: true
+  enable_tcp: true
+  punch_timeout: 10
+  retry_interval: 1800
+
+log:
+  level: "info"
+  max_size: 100
+  max_backups: 3
+  max_age: 30

@@ -1,0 +1,48 @@
+version: "3.8"
+services:
+  nlink-server:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: nlink-server
+    restart: always
+    ports:
+      - "8080:8080/udp"
+    environment:
+      - DB_HOST=mysql
+      - DB_PORT=3306
+      - DB_NAME=nlink_db
+      - DB_USER=nlink
+      - DB_PASSWORD=${DB_PASSWORD}
+    volumes:
+      - ../configs:/app/configs
+      - ../certs:/app/certs
+      - ../logs:/app/logs
+    depends_on:
+      - mysql
+    networks:
+      - nlink-network
+
+  mysql:
+    image: mysql:8.0
+    container_name: nlink-mysql
+    restart: always
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+      - MYSQL_DATABASE=nlink_db
+      - MYSQL_USER=nlink
+      - MYSQL_PASSWORD=${DB_PASSWORD}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ../storage/migration/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "3306:3306"
+    networks:
+      - nlink-network
+
+volumes:
+  mysql-data:
+
+networks:
+  nlink-network:
+    driver: bridge

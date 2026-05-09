@@ -1,0 +1,59 @@
+# Binaries
+bin/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Logs
+logs/
+*.log
+
+# Environment variables
+.env
+.env*
+!.env.example
+
+# Private keys
+certs/*.key
+
+# Vendor directory
+vendor/
+
+# Temporary files
+tmp/
+
+# IDEs
+.idea/
+.vscode/
+.zed/
+
+# Node.js
+node_modules/
+build/
+dist/
+coverage/
+
+# Go
+*.test
+*.out
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Debug
+*debug*
+__debug_bin
+
+# Storage
+storage/
+
+# Temporary
+nul
+
+# Data
+data/
+
+# Package lock
+package-lock.json
