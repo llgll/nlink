@@ -17,6 +17,7 @@ type MessageHandler func(msg *protocol.Message)
 type WSClient struct {
 	conn         *websocket.Conn
 	deviceID     string
+	deviceCode   string
 	serverURL    string
 	token        string
 	deviceName   string

@@ -1,47 +1,45 @@
-import request from './request';
+import request from "./request";
 
 /**
- * 获取设备的端口转发规则列表
- * @param {string} deviceId - 设备 ID
+ * 获取端口转发规则列表
+ * @param {string} [deviceCode] - 设备 Code（可选，不传则获取当前用户所有规则）
  */
-export function getPortForwards(deviceId) {
-  return request.get(`/devices/${deviceId}/port-forwards`);
+export function getPortForwards(deviceCode) {
+  if (deviceCode) {
+    return request.get("/rules", { params: { device_code: deviceCode } });
+  }
+  return request.get("/rules");
 }
 
 /**
- * 添加端口转发规则
- * @param {string} deviceId - 设备 ID
- * @param {Object} data - { name, protocol, port, target_port, target_ip }
+ * 创建端口转发规则
+ * @param {Object} data - { rule_name, source_device_id, target_device_id, protocol, local_port, target_port }
  */
-export function addPortForward(deviceId, data) {
-  return request.post(`/devices/${deviceId}/port-forwards`, data);
+export function addPortForward(data) {
+  return request.post("/rules", data);
 }
 
 /**
- * 修改端口转发规则
- * @param {string} deviceId - 设备 ID
- * @param {string} ruleId - 规则 ID
+ * 根据规则 Code 获取规则详情
+ * @param {string} ruleCode - 规则业务 Code
+ */
+export function getPortForward(ruleCode) {
+  return request.get(`/rules/${ruleCode}`);
+}
+
+/**
+ * 根据规则 Code 更新规则
+ * @param {string} ruleCode - 规则业务 Code
  * @param {Object} data - 更新数据
  */
-export function updatePortForward(deviceId, ruleId, data) {
-  return request.put(`/devices/${deviceId}/port-forwards/${ruleId}`, data);
+export function updatePortForward(ruleCode, data) {
+  return request.put(`/rules/${ruleCode}`, data);
 }
 
 /**
- * 删除端口转发规则
- * @param {string} deviceId - 设备 ID
- * @param {string} ruleId - 规则 ID
+ * 根据规则 Code 删除规则
+ * @param {string} ruleCode - 规则业务 Code
  */
-export function deletePortForward(deviceId, ruleId) {
-  return request.delete(`/devices/${deviceId}/port-forwards/${ruleId}`);
-}
-
-/**
- * 启用/禁用端口转发规则
- * @param {string} deviceId - 设备 ID
- * @param {string} ruleId - 规则 ID
- * @param {Object} data - { enabled: boolean }
- */
-export function togglePortForward(deviceId, ruleId, data) {
-  return request.patch(`/devices/${deviceId}/port-forwards/${ruleId}`, data);
+export function deletePortForward(ruleCode) {
+  return request.delete(`/rules/${ruleCode}`);
 }

@@ -162,6 +162,9 @@ func newStatusCommand() *cobra.Command {
 			fmt.Printf("  Service:    %s\n", status)
 			fmt.Printf("  Server:     %s\n", cfg.Server.SignalURL)
 			fmt.Printf("  Token:      %s\n", maskToken(cfg.Auth.Token))
+			if k != nil {
+				fmt.Printf("  Device Code: %s\n", orEmpty(k.DeviceCode()))
+			}
 			fmt.Printf("  Virtual IP: %s\n", orEmpty(cfg.Network.VirtualIP))
 			fmt.Printf("  Alias:      %s\n", cfg.Client.DeviceAlias)
 
@@ -323,7 +326,7 @@ func newConfigCommand() *cobra.Command {
 func newDeviceCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "devices",
-		Short: "List online devices",
+		Short: "List all devices",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if k == nil || !k.IsRunning() {
 				fmt.Println("NLink client is not running.")
@@ -331,9 +334,48 @@ func newDeviceCommand() *cobra.Command {
 				return nil
 			}
 
-			fmt.Println("Online Devices:")
-			// TODO: 从内核设备管理器获取设备列表
-			fmt.Println("  (device list will be available when connected)")
+			devices := k.GetAllDevices()
+			if len(devices) == 0 {
+				fmt.Println("No devices found.")
+				return nil
+			}
+
+			currentCode := k.DeviceCode()
+
+			fmt.Println("Devices:")
+			fmt.Printf("  %-4s %-28s %-20s %-15s %-8s\n", "", "DEVICE_CODE", "DEVICE_NAME", "VIRTUAL_IP", "STATUS")
+			fmt.Printf("  %-4s %-28s %-20s %-15s %-8s\n", "----", "----------------------------", "--------------------", "---------------", "--------")
+
+			for _, dev := range devices {
+				marker := "  "
+				if dev.DeviceCode == currentCode {
+					marker = "* "
+				}
+
+				code := dev.DeviceCode
+				if code == "" {
+					code = dev.DeviceID
+				}
+
+				name := dev.DeviceName
+				if name == "" {
+					name = "(unnamed)"
+				}
+
+				vip := dev.VirtualIP
+				if vip == "" {
+					vip = "(not assigned)"
+				}
+
+				status := dev.Status
+				if status == "" {
+					status = "unknown"
+				}
+
+				fmt.Printf("  %-4s %-28s %-20s %-15s %-8s\n", marker, code, name, vip, status)
+			}
+
+			fmt.Printf("\n  * = current device\n")
 			return nil
 		},
 	}
@@ -347,7 +389,7 @@ func newPortForwardCommand() *cobra.Command {
 	}
 
 	// pf add --target <DEVICE_ID> --local <PORT> --remote <PORT> [--protocol tcp|udp]
-	var targetID, protocol string
+	var targetCode, protocol string
 	var localPort, remotePort int
 	addCmd := &cobra.Command{
 		Use:   "add",
@@ -357,12 +399,12 @@ func newPortForwardCommand() *cobra.Command {
 				return fmt.Errorf("NLink client is not running")
 			}
 			fmt.Printf("Rule added: %s:%d -> %s:%d (%s)\n",
-				"localhost", localPort, targetID, remotePort, protocol)
+				"localhost", localPort, targetCode, remotePort, protocol)
 			// TODO: 调用内核端口转发管理器
 			return nil
 		},
 	}
-	addCmd.Flags().StringVar(&targetID, "target", "", "Target device ID (required)")
+	addCmd.Flags().StringVar(&targetCode, "target", "", "Target device code (e.g. DEV_01HZXJ...) (required)")
 	addCmd.Flags().IntVar(&localPort, "local", 0, "Local port (required)")
 	addCmd.Flags().IntVar(&remotePort, "remote", 0, "Remote port (required)")
 	addCmd.Flags().StringVar(&protocol, "protocol", "tcp", "Protocol: tcp or udp")
@@ -373,8 +415,8 @@ func newPortForwardCommand() *cobra.Command {
 
 	// pf remove <RULE_ID>
 	pfCmd.AddCommand(&cobra.Command{
-		Use:   "remove <RULE_ID>",
-		Short: "Remove port forward rule",
+		Use:   "remove <RULE_CODE>",
+		Short: "Remove port forward rule by rule code",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			fmt.Printf("Rule removed: %s\n", args[0])

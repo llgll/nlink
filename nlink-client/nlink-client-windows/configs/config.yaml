@@ -3,7 +3,7 @@ client:
   auto_start: true
 
 server:
-  signal_url: "quic://192.168.10.156:8080"
+  signal_url: "quic://nlink.com:8080"
   reconnect_interval: 1
   max_reconnect_interval: 30
 

@@ -78,6 +78,7 @@ func (h *Handler) dispatch(conn *Connection, msg *protocol.Message) *protocol.Me
 	h.logger.Info("dispatch message",
 		zap.String("type", string(msg.Type)),
 		zap.Int64("deviceID", msg.DeviceID),
+		zap.String("deviceCode", msg.DeviceCode),
 		zap.ByteString("payload", msg.Payload),
 	)
 	switch msg.Type {
@@ -206,6 +207,8 @@ func (h *Handler) handleAuth(conn *Connection, msg *protocol.Message) *protocol.
 	resp, _ := protocol.MarshalPayload(&protocol.AuthResponse{
 		Success:    true,
 		DeviceID:   dev.ID,
+		DeviceCode: dev.DeviceCode,
+		DeviceName: dev.DeviceName,
 		AssignedIP: assignedIP,
 	})
 	return &protocol.Message{
@@ -222,9 +225,8 @@ func (h *Handler) handleHeartbeat(conn *Connection, msg *protocol.Message) *prot
 		return h.errorResponse(msg.RequestID, 400, "invalid heartbeat payload")
 	}
 
-	// Process heartbeat: update cache + DB with deviceName, lanIP.
-	// 处理心跳：更新缓存 + 数据库中的设备名和内网IP。
-	h.deviceMgr.ProcessHeartbeat(context.Background(), msg.DeviceID, payload.DeviceName, payload.LanIP)
+	// 使用 deviceCode 更新心跳
+	h.cache.UpdateHeartbeatByCode(msg.DeviceCode)
 
 	resp, _ := protocol.MarshalPayload(&protocol.HeartbeatPayload{
 		Timestamp: payload.Timestamp,

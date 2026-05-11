@@ -145,7 +145,7 @@
 
 ### 3.1 连接管理模块设计
 
-**核心目标**：维护与服务端的WebSocket长连接，保障信令通道稳定
+**核心目标**：维护与服务端的QUIC长连接，保障信令通道稳定
 
 **连接状态机**：
 ```
@@ -157,31 +157,38 @@ Init → Connecting → Connected → Online
 **心跳机制**：
 - 周期：3秒固定间隔
 - 超时：连续3次未响应（9秒）判定离线
+- 心跳消息仅携带 timestamp，不携带设备信息
+- 服务端仅更新缓存 LastSeen，不做数据库写操作
 - 重连：指数退避策略，1s→2s→4s→8s→最大30s
 
 **核心代码结构**：
 ```go
-// internal/kernel/connection/websocket.go
-type WSClient struct {
-    conn        *websocket.Conn
-    deviceID    string
+// nlink-core/connection/quic.go
+type QUICClient struct {
     serverURL   string
-    token       string              // 认证Token
+    token       string
+    deviceKey   string       // 设备唯一标识（Windows: BIOS UUID）
+    deviceID    string       // 服务端返回的数据库自增ID
+    deviceName  string       // 设备名称
+    lanIP       string       // 局域网IP
+    osType      int          // 操作系统类型
+    virtualIP   string       // 分配的虚拟IP
+    onReconnect func()       // 重连回调
     state       ConnState
-    heartbeat   *HeartbeatMgr
-    reconnect   *ReconnectMgr
+    handlers    map[string][]MessageHandler
     mu          sync.RWMutex
 }
 
-func (c *WSClient) Connect() error
-func (c *WSClient) ConnectWithToken(token string) error  // 带Token连接
-func (c *WSClient) Send(msg *Message) error
-func (c *WSClient) Close() error
+func NewQUICClient(serverURL, token, deviceKey, deviceName, lanIP string, osType int) *QUICClient
+func (c *QUICClient) Connect() error
+func (c *QUICClient) Send(msg *Message) error
+func (c *QUICClient) Close() error
+func (c *QUICClient) RegisterHandler(msgType string, handler MessageHandler)
 ```
 
 **Token传递方式**：
-- WebSocket连接时通过Query参数传递: `wss://server:8080/ws?token=xxx`
-- 或在HTTP Header中传递: `Authorization: Bearer <token>`
+- 通过 QUIC 信令流发送 auth 消息，Token 作为 payload 的一个字段
+- 消息格式：4字节大端序长度前缀 + JSON body
 
 ### 3.2 NAT探测模块设计
 
@@ -319,9 +326,14 @@ B生成临时X25519密钥对 ──┘
 
 **设备注册流程（Token认证模式）**：
 1. 客户端启动时通过命令行参数传入Token
-2. 携带Token建立WebSocket连接
-3. 服务端校验Token合法性
-4. Token有效则返回DeviceID和虚拟IP
+2. 建立QUIC连接，打开信令流（首字节 0x01）
+3. 通过信令流发送 auth 消息，携带以下字段：
+   - `token`：认证令牌
+   - `device_key`：设备唯一标识（Windows: BIOS UUID）
+   - `device_name`：设备名称
+   - `lan_ip`：局域网IP
+   - `os_type`：操作系统类型
+4. 服务端校验Token合法性，有效则返回 device_id 和 assigned_ip
 5. 持久化存储到BadgerDB
 
 **Token管理**：
@@ -1398,20 +1410,30 @@ User/UI         Client              Kernel              Server
   │               │                   │                   │
   │               │──初始化内核──────►│                   │
   │               │                   │                   │
-  │               │                   │──加载密钥────────►│
-  │               │                   │◄──密钥────────────│
+  │               │                   │──获取设备标识────►│
+  │               │                   │  (BIOS UUID)      │
   │               │                   │                   │
-  │               │                   │──连接WebSocket───►│
+  │               │                   │──连接QUIC────────►│
   │               │                   │◄──连接成功────────│
   │               │                   │                   │
-  │               │                   │──设备注册───────►│
-  │               │                   │◄──DeviceID+IP────│
+  │               │                   │──打开信令流──────►│
+  │               │                   │  (首字节 0x01)    │
+  │               │                   │                   │
+  │               │                   │──发送auth────────►│
+  │               │                   │  {token, device_key,│
+  │               │                   │   device_name,    │
+  │               │                   │   lan_ip, os_type}│
+  │               │                   │◄──返回device_id   │
+  │               │                   │    + assigned_ip  │
   │               │                   │                   │
   │               │                   │──创建TUN────────►│
   │               │                   │◄──网卡就绪────────│
   │               │                   │                   │
   │               │                   │──配置路由───────►│
   │               │                   │◄──路由配置完成────│
+  │               │                   │                   │
+  │               │                   │──启动心跳────────►│
+  │               │                   │  (每3秒, timestamp)│
   │               │                   │                   │
   │               │◄──启动完成────────│                   │
   │◄──显示状态────│                   │                   │
@@ -1739,19 +1761,61 @@ sudo rpm -i nlink-client_amd64.rpm
 
 ### 12.1 消息协议格式
 
+**信令消息格式（QUIC信令流）：**
+
+采用 4 字节大端序长度前缀 + JSON Body 的格式：
+
+```
++--------+------------------+
+| Length  | JSON Body        |
+| (4byte) | (Length bytes)   |
++--------+------------------+
+```
+
+**Auth 消息（客户端 → 服务端）：**
 ```json
 {
-  "version": "1.0",
-  "type": "DATA_PACKET",
-  "device_id": "abc123def456",
-  "timestamp": 1700000000,
-  "sequence": 12345,
+  "type": "auth",
   "payload": {
-    "src_ip": "10.200.1.100",
-    "dst_ip": "10.200.1.101",
-    "data": "base64_encoded_encrypted_data"
-  },
-  "signature": "ed25519_signature"
+    "token": "jwt_token_string",
+    "device_key": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+    "device_name": "我的电脑",
+    "lan_ip": "192.168.1.100",
+    "os_type": 1
+  }
+}
+```
+
+**Auth 响应（服务端 → 客户端）：**
+```json
+{
+  "type": "auth_resp",
+  "payload": {
+    "success": true,
+    "device_id": 1,
+    "assigned_ip": "10.200.0.2"
+  }
+}
+```
+
+**Heartbeat 消息（客户端 → 服务端）：**
+```json
+{
+  "type": "heartbeat",
+  "device_id": 1,
+  "payload": {
+    "timestamp": 1710000000000
+  }
+}
+```
+
+**Heartbeat 响应（服务端 → 客户端）：**
+```json
+{
+  "type": "heartbeat_resp",
+  "payload": {
+    "timestamp": 1710000000000
+  }
 }
 ```
 
@@ -1771,7 +1835,7 @@ sudo rpm -i nlink-client_amd64.rpm
 
 | 依赖 | 版本 | 用途 |
 |------|------|------|
-| gorilla/websocket | v1.5+ | WebSocket客户端 |
+| github.com/quic-go/quic-go | v0.40+ | QUIC协议（信令通道） |
 | dgraph-io/badger/v4 | v4.0+ | 本地存储 |
 | golang.org/x/crypto | latest | 加密算法 |
 | **Web/H5前端** | | |

@@ -58,13 +58,14 @@ func (s ConnState) String() string {
 // Kernel 内核主控
 type Kernel struct {
 	// 配置
-	token     string
-	serverURL string
-	deviceID  string
-	state     ConnState
-	running   bool
-	mu        sync.RWMutex
-	stopCh    chan struct{}
+	token      string
+	serverURL  string
+	deviceID   string
+	deviceCode string // 业务Code（展示用，格式 DEV_ULID）
+	state      ConnState
+	running    bool
+	mu         sync.RWMutex
+	stopCh     chan struct{}
 
 	// 平台依赖（由调用方注入）
 	tunDevice      tun.Device
@@ -85,7 +86,6 @@ type Kernel struct {
 	scheduler   *traffic.Scheduler
 	portFwdMgr  *portforward.Manager
 	portFwdMux  *portforward.Multiplexer
-	keyMgr      *crypto.KeyManager
 	eventBus    *event.EventBus
 
 	// 每对端加密会话
@@ -152,6 +152,18 @@ func (k *Kernel) DeviceID() string {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
 	return k.deviceID
+}
+
+// DeviceCode 获取设备业务Code
+func (k *Kernel) DeviceCode() string {
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	return k.deviceCode
+}
+
+// GetAllDevices 获取所有已知设备列表
+func (k *Kernel) GetAllDevices() []*device.DeviceInfo {
+	return k.deviceMgr.GetAllDevices()
 }
 
 // State 获取连接状态
@@ -230,15 +242,6 @@ func (k *Kernel) Start() error {
 	}
 	logger.Infof("Device key: %s", deviceKey)
 
-	// ── 3.1 加密密钥（Ed25519，用于 P2P 加密） ─────────────
-	keyMgr, err := crypto.NewKeyManager()
-	if err != nil {
-		k.running = false
-		return fmt.Errorf("create key manager failed: %w", err)
-	}
-	k.keyMgr = keyMgr
-	logger.Infof("Encryption public key: %s", keyMgr.PublicKeyBase64()[:20]+"...")
-
 	// ── 4. 事件总线 ──────────────────────────────────────────
 	k.eventBus = event.NewEventBus()
 
@@ -263,7 +266,7 @@ func (k *Kernel) Start() error {
 	k.p2pEngine = p2p.NewEngine()
 
 	// ── 8. 连接信令服务器 ────────────────────────────────────
-	k.client = connection.NewQUICClient(k.serverURL, k.token, deviceKey, cfg.Client.DeviceAlias, lanIP)
+	k.client = connection.NewQUICClient(k.serverURL, k.token, deviceKey, cfg.Client.DeviceAlias, lanIP, k.osType)
 	k.registerHandlers()
 
 	// 设置重连回调：清理旧会话 + 重新注册
@@ -290,14 +293,22 @@ func (k *Kernel) Start() error {
 		if k.client.DeviceID() != "" {
 			k.mu.Lock()
 			k.deviceID = k.client.DeviceID()
+			k.deviceCode = k.client.DeviceCode()
 			k.mu.Unlock()
 			vip := k.client.VirtualIP()
 			if cfg.Network.VirtualIP != "" {
 				vip = cfg.Network.VirtualIP
 			}
+
+			displayName := k.client.DeviceName()
+			if displayName == "" {
+				displayName = cfg.Client.DeviceAlias
+			}
+
 			k.deviceMgr.SetCurrentDevice(&device.DeviceInfo{
+				DeviceCode: k.client.DeviceCode(),
 				DeviceID:   k.client.DeviceID(),
-				DeviceName: cfg.Client.DeviceAlias,
+				DeviceName: displayName,
 				VirtualIP:  vip,
 				Status:     "online",
 			})
@@ -317,15 +328,24 @@ func (k *Kernel) Start() error {
 		// Auth 成功，直接使用返回的 deviceID + virtualIP
 		k.mu.Lock()
 		k.deviceID = k.client.DeviceID()
+		k.deviceCode = k.client.DeviceCode()
 		k.mu.Unlock()
 
 		virtualIP := k.client.VirtualIP()
 		if cfg.Network.VirtualIP != "" {
 			virtualIP = cfg.Network.VirtualIP
 		}
+
+		// 优先用 auth_resp 返回的 deviceName，其次用配置文件 alias
+		displayName := k.client.DeviceName()
+		if displayName == "" {
+			displayName = cfg.Client.DeviceAlias
+		}
+
 		k.deviceMgr.SetCurrentDevice(&device.DeviceInfo{
+			DeviceCode: k.client.DeviceCode(),
 			DeviceID:   k.client.DeviceID(),
-			DeviceName: cfg.Client.DeviceAlias,
+			DeviceName: displayName,
 			VirtualIP:  virtualIP,
 			Status:     "online",
 		})

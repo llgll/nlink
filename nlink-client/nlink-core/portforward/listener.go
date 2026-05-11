@@ -46,7 +46,7 @@ func (l *Listener) Start() error {
 	l.mu.Unlock()
 
 	logger.Infof("Port forward listener started: %s:%d -> %s:%d",
-		l.rule.Protocol, l.rule.LocalPort, l.rule.TargetDeviceID, l.rule.TargetPort)
+		l.rule.Protocol, l.rule.LocalPort, l.rule.TargetDeviceCode, l.rule.TargetPort)
 
 	// 接受连接
 	go l.acceptLoop()
@@ -97,7 +97,7 @@ func (l *Listener) acceptLoop() {
 
 func (l *Listener) handleConnection(conn net.Conn) {
 	defer conn.Close()
-	logger.Debugf("New connection from %s for rule %s", conn.RemoteAddr(), l.rule.RuleID)
+	logger.Debugf("New connection from %s for rule %s", conn.RemoteAddr(), l.rule.RuleCode)
 
 	// TODO: 1. 查找目标设备的隧道
 	// TODO: 2. 发送OPEN帧

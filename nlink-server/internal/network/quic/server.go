@@ -109,10 +109,27 @@ func (s *Server) handleConnection(quicConn quic.Connection) {
 	s.conns[connID] = connection
 	s.mu.Unlock()
 
-	// Start processing streams.
+	// Start processing streams (blocks until connection closes).
 	connection.ProcessStreams()
 
 	// Cleanup on disconnect.
+	// 连接断开时，标记设备离线。
+	if connection.IsAuthenticated() {
+		deviceID := connection.DeviceID()
+		if deviceID > 0 {
+			if err := s.handler.deviceMgr.DeviceOffline(context.Background(), deviceID); err != nil {
+				s.logger.Error("failed to mark device offline",
+					zap.Int64("deviceID", deviceID),
+					zap.Error(err),
+				)
+			}
+			s.logger.Info("device marked offline on disconnect",
+				zap.Int64("deviceID", deviceID),
+				zap.String("remote", connID),
+			)
+		}
+	}
+
 	s.removeConnection(connID)
 	s.logger.Info("connection closed", zap.String("remote", connID))
 }

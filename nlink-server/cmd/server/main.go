@@ -125,6 +125,8 @@ func main() {
 	// tokenRepo 处理认证令牌持久化。
 	deviceRepo := repository.NewDeviceRepository(db) // deviceRepo handles device data persistence.
 	// deviceRepo 处理设备数据持久化。
+	portForwardRepo := repository.NewPortForwardRepository(db) // portForwardRepo handles port forward rule persistence.
+	// portForwardRepo 处理端口转发规则持久化。
 
 	// 8. Initialize business managers.
 	// 8. 初始化业务管理层。
@@ -142,6 +144,11 @@ func main() {
 	// Device manager.
 	// 设备管理器。
 	deviceMgr := device.NewManager(deviceRepo, appCache, *cfg, logger)
+
+	// Start stale device checker (backup for missed disconnect events).
+	// 启动心跳超时检查器（作为连接断开事件丢失时的兜底机制）。
+	deviceMgr.StartStaleChecker(cfg.Cache.HeartbeatTimeout)
+	logger.Info("stale device checker started", zap.Duration("interval", cfg.Cache.HeartbeatTimeout))
 
 	// IP allocator (using 10.0.0.0/24 subnet for virtual network).
 	// IP 分配器（使用 10.0.0.0/24 子网作为虚拟网络）。
@@ -174,7 +181,7 @@ func main() {
 
 	// Port forward manager.
 	// 端口转发管理器。
-	pfManager := portforward.NewManager(db.DB, appCache, cfg.PortForward, pool, logger)
+	pfManager := portforward.NewManager(db.DB, portForwardRepo, appCache, cfg.PortForward, pool, logger)
 	// pfManager 管理端口转发规则的增删改查和执行。
 
 	// Relay service.
@@ -249,11 +256,11 @@ func main() {
 
 	// Start HTTP API server for port forward rule management.
 	// 启动 HTTP API 服务器用于端口转发规则管理。
-	pfHandler := controller.NewPortForwardHandler(pfManager, authSvc, logger)
+	pfHandler := controller.NewPortForwardHandler(pfManager, logger)
 	userHandler := controller.NewUserHandler(authSvc, userMgr, logger)
-	deviceHandler := controller.NewDeviceHandler(deviceMgr, authSvc, logger)
-	meshHandler := controller.NewMeshHandler(deviceMgr, authSvc, quicServer, logger)
-	mux := router.NewRouter(userHandler, deviceHandler, pfHandler, meshHandler, logger)
+	deviceHandler := controller.NewDeviceHandler(deviceMgr, logger)
+	meshHandler := controller.NewMeshHandler(deviceMgr, quicServer, logger)
+	mux := router.NewRouter(userHandler, deviceHandler, pfHandler, meshHandler, authSvc, logger)
 
 	httpServer := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Server.HTTPPort),

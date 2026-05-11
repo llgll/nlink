@@ -89,10 +89,14 @@ func (m *HeartbeatMgr) OnHeartbeatResp() {
 }
 
 func (m *HeartbeatMgr) sendHeartbeat() error {
-	msg := protocol.NewMessage(protocol.MsgTypeHeartbeat, m.client.deviceID, &protocol.HeartbeatPayload{
+	msg := &protocol.Message{
+		Version:    "1.0",
+		Type:       protocol.MsgTypeHeartbeat,
+		DeviceCode: m.client.deviceCode,
 		Timestamp:  time.Now().UnixMilli(),
-		DeviceName: m.deviceName,
-		LanIP:      m.lanIP,
-	})
+		Payload: &protocol.HeartbeatPayload{
+			Timestamp: time.Now().UnixMilli(),
+		},
+	}
 	return m.client.Send(msg)
 }

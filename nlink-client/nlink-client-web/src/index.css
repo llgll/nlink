@@ -44,6 +44,14 @@
         @apply bg-[#f7f8fa] text-[#1a1c1d] font-sans antialiased;
         -webkit-tap-highlight-color: transparent;
     }
+
+    button,
+    a[href],
+    [role="button"],
+    label[for],
+    select {
+        cursor: pointer;
+    }
 }
 
 .material-symbols-outlined {

@@ -3,51 +3,41 @@ package controller
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
-	"strings"
 
 	"github.com/nlink/nlink-server/internal/domain"
 	"github.com/nlink/nlink-server/internal/network/protocol"
 	"github.com/nlink/nlink-server/internal/service/device"
-	"github.com/nlink/nlink-server/internal/service/user"
+	"github.com/nlink/nlink-server/middleware"
 	"github.com/nlink/nlink-server/pkg/utils"
 	"go.uber.org/zap"
 )
 
-// DeviceNotifier can send data to a connected device.
+// DeviceNotifier 可以向已连接的设备发送数据。
 type DeviceNotifier interface {
 	SendToDevice(deviceID int64, data []byte) error
 }
 
-// MeshHandler provides HTTP endpoints for mesh network management.
+// MeshHandler 提供组网管理的 HTTP 接口。
 type MeshHandler struct {
 	deviceMgr device.Manager
-	auth      user.AuthService
 	notifier  DeviceNotifier
 	logger    *zap.Logger
 }
 
-// NewMeshHandler creates a new MeshHandler.
-func NewMeshHandler(deviceMgr device.Manager, auth user.AuthService, notifier DeviceNotifier, logger *zap.Logger) *MeshHandler {
+// NewMeshHandler 创建一个新的 MeshHandler。
+func NewMeshHandler(deviceMgr device.Manager, notifier DeviceNotifier, logger *zap.Logger) *MeshHandler {
 	return &MeshHandler{
 		deviceMgr: deviceMgr,
-		auth:      auth,
 		notifier:  notifier,
 		logger:    logger.Named("mesh-handler"),
 	}
 }
 
-// RegisterRoutes registers mesh-related HTTP routes on the given mux.
-func (h *MeshHandler) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/api/mesh/devices", h.handleMeshDevices)
-	mux.HandleFunc("/api/mesh/devices/", h.handleMeshDeviceByID)
-}
-
-// --- Request/Response structs ---
+// --- 请求/响应结构体 ---
 
 type MeshDeviceAssignRequest struct {
-	DeviceID  int64  `json:"device_id"`
-	VirtualIP string `json:"virtual_ip"`
+	DeviceCode string `json:"device_code"`
+	VirtualIP  string `json:"virtual_ip"`
 }
 
 type MeshDeviceUpdateRequest struct {
@@ -55,8 +45,7 @@ type MeshDeviceUpdateRequest struct {
 }
 
 type MeshDeviceResponse struct {
-	ID         int64  `json:"id"`
-	DeviceID   string `json:"device_id"`
+	DeviceCode string `json:"device_code"`
 	DeviceName string `json:"device_name"`
 	VirtualIP  string `json:"virtual_ip"`
 	Status     string `json:"status"`
@@ -64,8 +53,7 @@ type MeshDeviceResponse struct {
 
 func meshDeviceToResponse(d *domain.Device) MeshDeviceResponse {
 	resp := MeshDeviceResponse{
-		ID:         d.ID,
-		DeviceID:   d.DeviceID,
+		DeviceCode: d.DeviceCode,
 		DeviceName: d.DeviceName,
 		Status:     deviceStatusToString(d.Status),
 	}
@@ -75,57 +63,9 @@ func meshDeviceToResponse(d *domain.Device) MeshDeviceResponse {
 	return resp
 }
 
-// --- Handlers ---
+// --- 处理函数 ---
 
-// handleMeshDevices handles GET (list) and POST (assign virtual_ip).
-func (h *MeshHandler) handleMeshDevices(w http.ResponseWriter, r *http.Request) {
-	userID, err := h.authenticate(r)
-	if err != nil {
-		utils.RespFail(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-
-	switch r.Method {
-	case http.MethodGet:
-		h.listMeshDevices(w, r, userID)
-	case http.MethodPost:
-		h.assignVirtualIP(w, r, userID)
-	default:
-		utils.RespFail(w, http.StatusMethodNotAllowed, "method not allowed")
-	}
-}
-
-// handleMeshDeviceByID handles PATCH and DELETE for a specific mesh device.
-func (h *MeshHandler) handleMeshDeviceByID(w http.ResponseWriter, r *http.Request) {
-	userID, err := h.authenticate(r)
-	if err != nil {
-		utils.RespFail(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-
-	// Extract device ID from URL path.
-	idStr := strings.TrimPrefix(r.URL.Path, "/api/mesh/devices/")
-	if idStr == "" {
-		utils.RespFail(w, http.StatusBadRequest, "missing device ID")
-		return
-	}
-	deviceID, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil {
-		utils.RespFail(w, http.StatusBadRequest, "invalid device ID")
-		return
-	}
-
-	switch r.Method {
-	case http.MethodPatch:
-		h.updateVirtualIP(w, r, userID, deviceID)
-	case http.MethodDelete:
-		h.releaseVirtualIP(w, r, userID, deviceID)
-	default:
-		utils.RespFail(w, http.StatusMethodNotAllowed, "method not allowed")
-	}
-}
-
-// listMeshDevices godoc
+// ListMeshDevices 返回所有已分配虚拟 IP 的设备列表。
 // @Summary      获取组网设备列表
 // @Description  获取所有已分配 virtual_ip 的设备
 // @Tags         mesh
@@ -137,7 +77,7 @@ func (h *MeshHandler) handleMeshDeviceByID(w http.ResponseWriter, r *http.Reques
 // @Failure      500            {string}  string  "internal error"
 // @Router       /api/mesh/devices [get]
 // @Security     BearerAuth
-func (h *MeshHandler) listMeshDevices(w http.ResponseWriter, r *http.Request, userID int64) {
+func (h *MeshHandler) ListMeshDevices(w http.ResponseWriter, r *http.Request) {
 	devices, err := h.deviceMgr.GetMeshDevices(r.Context())
 	if err != nil {
 		h.logger.Error("list mesh devices failed", zap.Error(err))
@@ -156,7 +96,7 @@ func (h *MeshHandler) listMeshDevices(w http.ResponseWriter, r *http.Request, us
 	})
 }
 
-// assignVirtualIP godoc
+// AssignVirtualIP 为设备分配虚拟 IP，使其加入组网。
 // @Summary      分配 virtual_ip
 // @Description  为设备分配 virtual_ip，加入组网
 // @Tags         mesh
@@ -170,20 +110,26 @@ func (h *MeshHandler) listMeshDevices(w http.ResponseWriter, r *http.Request, us
 // @Failure      500            {string}  string  "internal error"
 // @Router       /api/mesh/devices [post]
 // @Security     BearerAuth
-func (h *MeshHandler) assignVirtualIP(w http.ResponseWriter, r *http.Request, userID int64) {
+func (h *MeshHandler) AssignVirtualIP(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		utils.RespFail(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	var req MeshDeviceAssignRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		utils.RespFail(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
-	if req.DeviceID == 0 || req.VirtualIP == "" {
-		utils.RespFail(w, http.StatusBadRequest, "device_id and virtual_ip are required")
+	if req.DeviceCode == "" || req.VirtualIP == "" {
+		utils.RespFail(w, http.StatusBadRequest, "device_code and virtual_ip are required")
 		return
 	}
 
 	// Verify the device belongs to this user.
-	dev, err := h.deviceMgr.GetDevice(r.Context(), req.DeviceID)
+	dev, err := h.deviceMgr.GetDeviceByCode(r.Context(), req.DeviceCode)
 	if err != nil {
 		utils.RespFail(w, http.StatusNotFound, "device not found")
 		return
@@ -193,34 +139,34 @@ func (h *MeshHandler) assignVirtualIP(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 
-	if err := h.deviceMgr.AssignVirtualIP(r.Context(), req.DeviceID, req.VirtualIP); err != nil {
+	if err := h.deviceMgr.AssignVirtualIP(r.Context(), dev.ID, req.VirtualIP); err != nil {
 		h.logger.Error("assign virtual IP failed", zap.Error(err))
 		utils.RespFail(w, http.StatusInternalServerError, "failed to assign virtual IP")
 		return
 	}
 
 	// If device is online, push virtual_ip_assigned message.
-	h.pushVirtualIPAssigned(req.DeviceID, req.VirtualIP)
+	h.pushVirtualIPAssigned(dev.ID, req.VirtualIP)
 
 	h.logger.Info("virtual IP assigned via API",
-		zap.Int64("deviceID", req.DeviceID),
+		zap.String("deviceCode", req.DeviceCode),
 		zap.String("virtualIP", req.VirtualIP),
 	)
 
 	utils.RespOK(w, map[string]interface{}{
-		"device_id":  req.DeviceID,
-		"virtual_ip": req.VirtualIP,
+		"device_code": req.DeviceCode,
+		"virtual_ip":  req.VirtualIP,
 	})
 }
 
-// updateVirtualIP godoc
+// UpdateVirtualIP 修改设备的虚拟 IP。
 // @Summary      修改 virtual_ip
 // @Description  修改设备的 virtual_ip
 // @Tags         mesh
 // @Accept       json
 // @Produce      json
 // @Param        Authorization  header    string                   true  "Bearer token"
-// @Param        id             path      int                      true  "设备 ID"
+// @Param        code           path      string                   true  "设备 Code"
 // @Param        body           body      MeshDeviceUpdateRequest  true  "更新信息"
 // @Success      200            {object}  utils.R
 // @Failure      400            {string}  string  "invalid request"
@@ -228,10 +174,22 @@ func (h *MeshHandler) assignVirtualIP(w http.ResponseWriter, r *http.Request, us
 // @Failure      403            {string}  string  "forbidden"
 // @Failure      404            {string}  string  "device not found"
 // @Failure      500            {string}  string  "internal error"
-// @Router       /api/mesh/devices/{id} [patch]
+// @Router       /api/mesh/devices/{code} [patch]
 // @Security     BearerAuth
-func (h *MeshHandler) updateVirtualIP(w http.ResponseWriter, r *http.Request, userID, deviceID int64) {
-	dev, err := h.deviceMgr.GetDevice(r.Context(), deviceID)
+func (h *MeshHandler) UpdateVirtualIP(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		utils.RespFail(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	deviceCode := r.PathValue("code")
+	if deviceCode == "" {
+		utils.RespFail(w, http.StatusBadRequest, "missing device code")
+		return
+	}
+
+	dev, err := h.deviceMgr.GetDeviceByCode(r.Context(), deviceCode)
 	if err != nil {
 		utils.RespFail(w, http.StatusNotFound, "device not found")
 		return
@@ -252,43 +210,55 @@ func (h *MeshHandler) updateVirtualIP(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 
-	if err := h.deviceMgr.AssignVirtualIP(r.Context(), deviceID, req.VirtualIP); err != nil {
+	if err := h.deviceMgr.AssignVirtualIP(r.Context(), dev.ID, req.VirtualIP); err != nil {
 		h.logger.Error("update virtual IP failed", zap.Error(err))
 		utils.RespFail(w, http.StatusInternalServerError, "failed to update virtual IP")
 		return
 	}
 
 	// If device is online, push virtual_ip_assigned message.
-	h.pushVirtualIPAssigned(deviceID, req.VirtualIP)
+	h.pushVirtualIPAssigned(dev.ID, req.VirtualIP)
 
 	h.logger.Info("virtual IP updated via API",
-		zap.Int64("deviceID", deviceID),
+		zap.String("deviceCode", deviceCode),
 		zap.String("virtualIP", req.VirtualIP),
 	)
 
 	utils.RespOK(w, map[string]interface{}{
-		"device_id":  deviceID,
-		"virtual_ip": req.VirtualIP,
+		"device_code": deviceCode,
+		"virtual_ip":  req.VirtualIP,
 	})
 }
 
-// releaseVirtualIP godoc
+// ReleaseVirtualIP 释放设备的虚拟 IP，将其从组网中移除。
 // @Summary      释放 virtual_ip
 // @Description  将设备从组网中移除（释放 virtual_ip）
 // @Tags         mesh
 // @Accept       json
 // @Produce      json
 // @Param        Authorization  header    string  true  "Bearer token"
-// @Param        id             path      int     true  "设备 ID"
+// @Param        code           path      string  true  "设备 Code"
 // @Success      200            {object}  utils.R
 // @Failure      401            {string}  string  "unauthorized"
 // @Failure      403            {string}  string  "forbidden"
 // @Failure      404            {string}  string  "device not found"
 // @Failure      500            {string}  string  "internal error"
-// @Router       /api/mesh/devices/{id} [delete]
+// @Router       /api/mesh/devices/{code} [delete]
 // @Security     BearerAuth
-func (h *MeshHandler) releaseVirtualIP(w http.ResponseWriter, r *http.Request, userID, deviceID int64) {
-	dev, err := h.deviceMgr.GetDevice(r.Context(), deviceID)
+func (h *MeshHandler) ReleaseVirtualIP(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		utils.RespFail(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	deviceCode := r.PathValue("code")
+	if deviceCode == "" {
+		utils.RespFail(w, http.StatusBadRequest, "missing device code")
+		return
+	}
+
+	dev, err := h.deviceMgr.GetDeviceByCode(r.Context(), deviceCode)
 	if err != nil {
 		utils.RespFail(w, http.StatusNotFound, "device not found")
 		return
@@ -298,20 +268,20 @@ func (h *MeshHandler) releaseVirtualIP(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 
-	if err := h.deviceMgr.ReleaseVirtualIP(r.Context(), deviceID); err != nil {
+	if err := h.deviceMgr.ReleaseVirtualIP(r.Context(), dev.ID); err != nil {
 		h.logger.Error("release virtual IP failed", zap.Error(err))
 		utils.RespFail(w, http.StatusInternalServerError, "failed to release virtual IP")
 		return
 	}
 
 	h.logger.Info("virtual IP released via API",
-		zap.Int64("deviceID", deviceID),
+		zap.String("deviceCode", deviceCode),
 	)
 
 	utils.RespOK(w, map[string]bool{"released": true})
 }
 
-// pushVirtualIPAssigned sends a virtual_ip_assigned message to the device if it's online.
+// pushVirtualIPAssigned 在设备在线时推送 virtual_ip_assigned 消息。
 func (h *MeshHandler) pushVirtualIPAssigned(deviceID int64, virtualIP string) {
 	payload, err := protocol.MarshalPayload(&protocol.VirtualIPAssignedPayload{
 		DeviceID:  deviceID,
@@ -339,12 +309,4 @@ func (h *MeshHandler) pushVirtualIPAssigned(deviceID int64, virtualIP string) {
 			zap.Error(err),
 		)
 	}
-}
-
-func (h *MeshHandler) authenticate(r *http.Request) (int64, error) {
-	token := utils.ExtractToken(r)
-	if token == "" {
-		return 0, http.ErrAbortHandler
-	}
-	return h.auth.ValidateToken(token)
 }

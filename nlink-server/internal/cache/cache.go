@@ -17,6 +17,9 @@ type DeviceState struct {
 	// DeviceKey is the unique key used to identify the device during connection.
 	// DeviceKey 是连接时用于标识设备的唯一密钥。
 	DeviceKey string
+	// DeviceCode is the globally unique business code for the device (format: DEV_ULID).
+	// DeviceCode 是设备的全局唯一业务Code（格式: DEV_ULID）。
+	DeviceCode string
 	// DeviceName is the user-defined name of the device.
 	// DeviceName 是用户定义的设备名称。
 	DeviceName string
@@ -48,9 +51,10 @@ type DeviceState struct {
 type Cache struct {
 	// Device caches
 	// 设备缓存
-	devices      sync.Map // int64 -> *DeviceState (deviceID -> state)
-	devicesByKey sync.Map // string -> *DeviceState (deviceKey -> state)
-	userDevices  sync.Map // int64 -> *sync.Map (userID -> map[deviceID]bool)
+	devices       sync.Map // int64 -> *DeviceState (deviceID -> state)
+	devicesByKey  sync.Map // string -> *DeviceState (deviceKey -> state)
+	devicesByCode sync.Map // string -> *DeviceState (deviceCode -> state)
+	userDevices   sync.Map // int64 -> *sync.Map (userID -> map[deviceID]bool)
 
 	// Token cache
 	// 令牌缓存
@@ -89,6 +93,9 @@ func (c *Cache) SetDevice(state *DeviceState) {
 	if state.DeviceKey != "" {
 		c.devicesByKey.Store(state.DeviceKey, state)
 	}
+	if state.DeviceCode != "" {
+		c.devicesByCode.Store(state.DeviceCode, state)
+	}
 }
 
 // MarkDeviceOnline marks a device as online with the given connection ID.
@@ -116,6 +123,24 @@ func (c *Cache) UpdateHeartbeat(deviceID int64) {
 	if state, ok := c.GetDevice(deviceID); ok {
 		state.LastSeen = time.Now()
 	}
+}
+
+// UpdateHeartbeatByCode updates the last seen time for a device by its DeviceCode.
+// UpdateHeartbeatByCode 根据设备业务Code更新设备的最后心跳时间。
+func (c *Cache) UpdateHeartbeatByCode(deviceCode string) {
+	if state, ok := c.GetDeviceByCode(deviceCode); ok {
+		state.LastSeen = time.Now()
+	}
+}
+
+// GetDeviceByCode retrieves a device state by its business code.
+// GetDeviceByCode 根据设备业务Code获取设备状态。
+func (c *Cache) GetDeviceByCode(deviceCode string) (*DeviceState, bool) {
+	val, ok := c.devicesByCode.Load(deviceCode)
+	if !ok {
+		return nil, false
+	}
+	return val.(*DeviceState), true
 }
 
 // StaleDevices returns device IDs that have exceeded the heartbeat timeout.
@@ -179,6 +204,9 @@ func (c *Cache) RemoveDevice(deviceID int64) {
 	if state, ok := c.GetDevice(deviceID); ok {
 		if state.DeviceKey != "" {
 			c.devicesByKey.Delete(state.DeviceKey)
+		}
+		if state.DeviceCode != "" {
+			c.devicesByCode.Delete(state.DeviceCode)
 		}
 		// Remove from user devices
 		// 从用户设备缓存中移除

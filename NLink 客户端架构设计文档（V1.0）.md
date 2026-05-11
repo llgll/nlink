@@ -286,7 +286,7 @@ nlink-client-android/                            # Android客户端
 
 ### 3.1 连接管理模块
 
-**职责**：维护与服务端的WebSocket长连接，心跳保活，断线重连
+**职责**：维护与服务端的QUIC长连接，心跳保活，断线重连
 
 #### 3.1.1 连接状态机
 
@@ -334,19 +334,38 @@ nlink-client-android/                            # Android客户端
 | 重连间隔 | 指数退避 | 1s → 2s → 4s → 8s → 最大30s |
 | 最大重试 | 无限 | 后台持续重连 |
 
+**心跳消息说明**：
+- 心跳消息仅携带 `timestamp`，不携带设备信息（设备信息在 auth 时已更新）
+- 服务端仅更新缓存 `last_seen`，不做数据库写操作
+
 #### 3.1.3 核心代码结构
 
 ```go
-// kernel/connection/websocket.go
-type WSClient struct {
-    conn        *websocket.Conn
-    deviceID    string
+// kernel/connection/quic.go
+type QUICClient struct {
     serverURL   string
-    state       ConnState
-    heartbeat   *HeartbeatMgr
-    reconnect   *ReconnectMgr
-    msgHandlers map[string]MessageHandler
-    mu          sync.RWMutex
+    token       string
+    deviceKey   string
+    deviceID    string  // 内部ID（QUIC协议路由用，int64转string）
+    deviceCode  string  // [V2.0新增] 业务Code（展示用，格式 DEV_ULID）
+    deviceName  string
+    lanIP       string
+    osType      int
+    virtualIP   string
+    onReconnect func()
+
+    state    ConnState
+    handlers map[string][]MessageHandler
+    mu       sync.RWMutex
+    stopCh   chan struct{}
+
+    conn   quic.Connection
+    stream quic.Stream
+
+    heartbeatInterval    time.Duration
+    heartbeatTimeout     time.Duration
+    reconnectInterval    time.Duration
+    maxReconnectInterval time.Duration
 }
 
 type ConnState int
@@ -359,10 +378,12 @@ const (
     StateReconnecting
 )
 
-func (c *WSClient) Connect() error
-func (c *WSClient) Send(msg *Message) error
-func (c *WSClient) Close() error
-func (c *WSClient) RegisterHandler(msgType string, handler MessageHandler)
+func NewQUICClient(serverURL, token, deviceKey, deviceName, lanIP string, osType int) *QUICClient
+func (c *QUICClient) Connect() error
+func (c *QUICClient) Send(msg *Message) error
+func (c *QUICClient) Close() error
+func (c *QUICClient) RegisterHandler(msgType string, handler MessageHandler)
+func (c *QUICClient) SetOnReconnect(fn func())
 ```
 
 ### 3.2 NAT探测模块
@@ -609,32 +630,32 @@ DeviceA                          Server                         DeviceB
 ```
 Client                          Server
   │                               │
-  │──①携带Token发起连接──────────►│
-  │  (WebSocket Header/Query)     │
+  │──①建立 QUIC 连接─────────────►│
   │                               │
-  │──②发送注册请求───────────────►│
-  │  (Token, 设备信息, 公钥)       │
+  │──②打开信令流（首字节 0x01）───►│
   │                               │
-  │◄──③Token校验+返回注册结果─────│
-  │  (DeviceID, 虚拟IP, 配置)      │
+  │──③发送 auth 消息─────────────►│
+  │   {token, device_key,         │
+  │    device_name, lan_ip,       │
+  │    os_type}                   │
   │                               │
-  │──④持久化存储─────────────────►│
-  │  (BadgerDB)                   │
+  │◄──④验证 Token + 查找/注册设备─│
+  │   返回 {device_id, assigned_ip}│
   │                               │
-  │──⑤拉起虚拟网卡────────────────│
-  │  (配置虚拟IP)                 │
+  │──⑤启动心跳（每3秒）──────────►│
+  │   {timestamp}                 │
   │                               │
-  │──⑥发送上线通知───────────────►│
-  │                               │
-  │◄──⑦收到设备列表───────────────│
+  │◄──⑥心跳响应──────────────────│
+  │   {timestamp}                 │
 ```
 
-**Token认证机制**：
-- Token由服务端预生成，包含设备身份信息和过期时间
-- 客户端启动时通过命令行 `--token` 参数传入
-- Token在WebSocket连接时通过Header或Query参数传递
-- 服务端校验Token合法性后完成设备注册
-- Token支持持久化到配置文件，避免重复输入
+**认证机制**：
+- 客户端通过 QUIC 信令流发送 auth 消息
+- 消息格式：4字节大端序长度前缀 + JSON
+- auth 消息携带：token（认证令牌）、device_key（设备唯一标识）、device_name（设备名称）、lan_ip（局域网IP）、os_type（操作系统类型）
+- 服务端验证 Token 后，根据 device_key 查找设备，不存在则注册新设备
+- 返回 device_id（数据库自增ID）和 assigned_ip（已分配的虚拟IP）
+- 心跳仅发送 timestamp，不携带设备信息
 
 #### 3.7.2 虚拟IP申请流程
 
@@ -1026,7 +1047,8 @@ type DeviceCache struct {
 }
 
 type PeerInfo struct {
-    DeviceID    string
+    DeviceCode  string  // [V2.0新增] 业务Code（如 DEV_01HZXJ8K...）
+    DeviceID    string  // 内部ID（QUIC/P2P通信用）
     VirtualIP   net.IP
     PublicIP    net.IP
     PublicPort  int
@@ -1056,10 +1078,12 @@ User/UI                    Client                    Kernel                   Se
    │                         │                        │──④加载本地密钥────────►│
    │                         │                        │◄──返回密钥────────────│
    │                         │                        │                        │
-   │                         │                        │──⑤连接WebSocket───────►│
+   │                         │                        │──⑤连接QUIC────────────►│
    │                         │                        │◄──连接成功────────────│
    │                         │                        │                        │
-   │                         │                        │──⑥设备注册/登录───────►│
+   │                         │                        │──⑥发送auth认证────────►│
+   │                         │                        │   (携带 token, device_key,
+   │                         │                        │    device_name, lan_ip, os_type)
    │                         │                        │◄──返回DeviceID+IP─────│
    │                         │                        │                        │
    │                         │                        │──⑦创建TUN网卡────────►│
@@ -1069,6 +1093,7 @@ User/UI                    Client                    Kernel                   Se
    │                         │                        │◄──路由配置完成────────│
    │                         │                        │                        │
    │                         │                        │──⑨启动心跳───────────►│
+   │                         │                        │   (心跳仅发送 timestamp)
    │                         │                        │                        │
    │                         │◄──⑩启动完成───────────│                        │
    │◄──⑪显示状态────────────│                        │                        │
@@ -1309,6 +1334,54 @@ log:
     "data": "base64_encoded_encrypted_data"
   },
   "signature": "ed25519_signature"
+}
+```
+
+**Auth 消息（客户端 → 服务端）：**
+```json
+{
+  "type": "auth",
+  "payload": {
+    "token": "jwt_token_string",
+    "device_key": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+    "device_name": "我的电脑",
+    "lan_ip": "192.168.1.100",
+    "os_type": 1
+  }
+}
+```
+
+**Auth 响应（服务端 → 客户端）：**
+```json
+{
+  "type": "auth_resp",
+  "payload": {
+    "success": true,
+    "device_id": 1,
+    "device_code": "DEV_01HZXJ8K9V2Q3R4S5T6U7V8W9X",
+    "assigned_ip": "10.200.0.2"
+  }
+}
+```
+
+**Heartbeat 消息（客户端 → 服务端）：**
+```json
+{
+  "type": "heartbeat",
+  "device_id": 1,
+  "payload": {
+    "timestamp": 1710000000000
+  }
+}
+```
+
+**Heartbeat 响应（服务端 → 客户端）：**
+```json
+{
+  "type": "heartbeat_resp",
+  "payload": {
+    "timestamp": 1710000000000
+  }
 }
 ```
 

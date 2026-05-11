@@ -21,6 +21,9 @@ type Manager interface {
 	// GetUserByID retrieves a user by ID.
 	// GetUserByID 根据ID检索用户。
 	GetUserByID(ctx context.Context, id int64) (*domain.User, error)
+	// GetUserByCode retrieves a user by code.
+	// GetUserByCode 根据Code检索用户。
+	GetUserByCode(ctx context.Context, code string) (*domain.User, error)
 	// GetUserByEmail retrieves a user by email.
 	// GetUserByEmail 根据邮箱检索用户。
 	GetUserByEmail(ctx context.Context, email string) (*domain.User, error)
@@ -100,6 +103,17 @@ func (m *userManager) GetUserByID(ctx context.Context, id int64) (*domain.User, 
 	}
 	if user == nil {
 		return nil, fmt.Errorf("user not found: %d", id)
+	}
+	return user, nil
+}
+
+func (m *userManager) GetUserByCode(ctx context.Context, code string) (*domain.User, error) {
+	user, err := m.userRepo.GetByCode(ctx, code)
+	if err != nil {
+		return nil, fmt.Errorf("get user by code: %w", err)
+	}
+	if user == nil {
+		return nil, fmt.Errorf("user not found: %s", code)
 	}
 	return user, nil
 }

@@ -4,13 +4,14 @@ import "time"
 
 // Message 消息结构体
 type Message struct {
-	Version   string      `json:"version"`
-	Type      string      `json:"type"`
-	DeviceID  string      `json:"device_id"`
-	Timestamp int64       `json:"timestamp"`
-	Sequence  int64       `json:"sequence"`
-	Payload   interface{} `json:"payload,omitempty"`
-	Signature string      `json:"signature,omitempty"`
+	Version    string      `json:"version"`
+	Type       string      `json:"type"`
+	DeviceID   string      `json:"device_id,omitempty"`
+	DeviceCode string      `json:"device_code,omitempty"`
+	Timestamp  int64       `json:"timestamp"`
+	Sequence   int64       `json:"sequence"`
+	Payload    interface{} `json:"payload,omitempty"`
+	Signature  string      `json:"signature,omitempty"`
 }
 
 // 消息类型常量
@@ -55,6 +56,7 @@ type HeartbeatPayload struct {
 
 // DeviceInfoPayload 设备信息
 type DeviceInfoPayload struct {
+	DeviceCode string `json:"device_code"` // 设备业务Code
 	DeviceID   string `json:"device_id"`
 	DeviceName string `json:"device_name"`
 	VirtualIP  string `json:"virtual_ip"`
@@ -62,6 +64,7 @@ type DeviceInfoPayload struct {
 	NATType    string `json:"nat_type"`
 	PublicIP   string `json:"public_ip"`
 	PublicPort int    `json:"public_port"`
+	LanIP      string `json:"lan_ip,omitempty"`
 }
 
 // P2PRequestPayload P2P打洞请求
@@ -94,13 +97,13 @@ type P2PResultPayload struct {
 
 // PortForwardRulePayload 端口转发规则
 type PortForwardRulePayload struct {
-	RuleID         string `json:"rule_id"`
-	SourceDeviceID string `json:"source_device_id"`
-	TargetDeviceID string `json:"target_device_id"`
-	Protocol       string `json:"protocol"`
-	LocalPort      int    `json:"local_port"`
-	TargetPort     int    `json:"target_port"`
-	Status         string `json:"status"`
+	RuleCode         string `json:"rule_code"`          // 规则业务Code
+	SourceDeviceCode string `json:"source_device_code"` // 源设备业务Code
+	TargetDeviceCode string `json:"target_device_code"` // 目标设备业务Code
+	Protocol         string `json:"protocol"`
+	LocalPort        int    `json:"local_port"`
+	TargetPort       int    `json:"target_port"`
+	Status           string `json:"status"`
 }
 
 // PortForwardSyncPayload 端口转发规则同步

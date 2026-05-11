@@ -15,7 +15,8 @@ type Manager struct {
 
 // DeviceInfo 设备信息
 type DeviceInfo struct {
-	DeviceID   string `json:"device_id"`
+	DeviceCode string `json:"device_code"` // 业务Code（如 DEV_01HZXJ8K...）
+	DeviceID   string `json:"device_id"`   // 内部ID
 	DeviceName string `json:"device_name"`
 	VirtualIP  string `json:"virtual_ip"`
 	Status     string `json:"status"` // online, offline
@@ -83,6 +84,18 @@ func (m *Manager) GetDeviceByIP(virtualIP string) (*DeviceInfo, bool) {
 	defer m.mu.RUnlock()
 	for _, info := range m.devices {
 		if info.VirtualIP == virtualIP {
+			return info, true
+		}
+	}
+	return nil, false
+}
+
+// GetDeviceByCode 通过业务Code获取设备
+func (m *Manager) GetDeviceByCode(deviceCode string) (*DeviceInfo, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, info := range m.devices {
+		if info.DeviceCode == deviceCode {
 			return info, true
 		}
 	}

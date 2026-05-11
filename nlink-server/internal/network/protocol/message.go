@@ -44,10 +44,11 @@ const (
 
 // Message is the top-level protocol message envelope.
 type Message struct {
-	Type      MessageType     `json:"type"`
-	RequestID string          `json:"request_id,omitempty"`
-	DeviceID  int64           `json:"device_id,omitempty"`
-	Payload   json.RawMessage `json:"payload,omitempty"`
+	Type       MessageType     `json:"type"`
+	RequestID  string          `json:"request_id,omitempty"`
+	DeviceID   int64           `json:"device_id,omitempty"`
+	DeviceCode string          `json:"device_code,omitempty"`
+	Payload    json.RawMessage `json:"payload,omitempty"`
 }
 
 // AuthPayload is the payload for authentication messages.
@@ -63,6 +64,8 @@ type AuthPayload struct {
 type AuthResponse struct {
 	Success    bool   `json:"success"`
 	DeviceID   int64  `json:"device_id"`
+	DeviceCode string `json:"device_code,omitempty"`
+	DeviceName string `json:"device_name,omitempty"`
 	AssignedIP string `json:"assigned_ip"`
 	Error      string `json:"error,omitempty"`
 }
@@ -75,10 +78,7 @@ type VirtualIPAssignedPayload struct {
 
 // HeartbeatPayload is the payload for heartbeat messages.
 type HeartbeatPayload struct {
-	Timestamp  int64  `json:"timestamp"`
-	PublicAddr string `json:"public_addr,omitempty"`
-	DeviceName string `json:"device_name,omitempty"`
-	LanIP      string `json:"lan_ip,omitempty"`
+	Timestamp int64 `json:"timestamp"`
 }
 
 // DeviceOnlinePayload is the payload for device online broadcast.

@@ -7,12 +7,14 @@ import (
 	"time"
 
 	"github.com/nlink/nlink-server/internal/domain"
+	"github.com/nlink/nlink-server/pkg/codegen"
 )
 
 // IPAllocationRepository defines the interface for IP allocation data access.
 type IPAllocationRepository interface {
 	Create(ctx context.Context, alloc *domain.IPAllocation) error
 	GetByID(ctx context.Context, id int64) (*domain.IPAllocation, error)
+	GetByCode(ctx context.Context, code string) (*domain.IPAllocation, error)
 	GetByDeviceID(ctx context.Context, deviceID int64) (*domain.IPAllocation, error)
 	GetByVirtualIP(ctx context.Context, virtualIP string) (*domain.IPAllocation, error)
 	GetByUserID(ctx context.Context, userID int64) ([]*domain.IPAllocation, error)
@@ -32,15 +34,40 @@ func NewIPAllocationRepository(db *DB) IPAllocationRepository {
 	return &ipAllocRepo{db: db}
 }
 
+const ipAllocSelectColumns = `id, alloc_code, device_id, user_id, virtual_ip, subnet, status, bound_at, released_at, created_at, updated_at`
+
+func (r *ipAllocRepo) scanAlloc(scanner interface {
+	Scan(dest ...interface{}) error
+}, alloc *domain.IPAllocation) error {
+	return scanner.Scan(
+		&alloc.ID,
+		&alloc.AllocCode,
+		&alloc.DeviceID,
+		&alloc.UserID,
+		&alloc.VirtualIP,
+		&alloc.Subnet,
+		&alloc.Status,
+		&alloc.BoundAt,
+		&alloc.ReleasedAt,
+		&alloc.CreatedAt,
+		&alloc.UpdatedAt,
+	)
+}
+
 func (r *ipAllocRepo) Create(ctx context.Context, alloc *domain.IPAllocation) error {
-	query := `INSERT INTO nl_ip_alloc (device_id, user_id, virtual_ip, subnet, status, bound_at, released_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	if alloc.AllocCode == "" {
+		alloc.AllocCode = codegen.Generate(codegen.EntityIPAllocation)
+	}
+
+	query := `INSERT INTO nl_ip_alloc (alloc_code, device_id, user_id, virtual_ip, subnet, status, bound_at, released_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	now := time.Now()
 	alloc.CreatedAt = now
 	alloc.UpdatedAt = now
 
 	result, err := r.db.ExecContext(ctx, query,
+		alloc.AllocCode,
 		alloc.DeviceID,
 		alloc.UserID,
 		alloc.VirtualIP,
@@ -65,22 +92,10 @@ func (r *ipAllocRepo) Create(ctx context.Context, alloc *domain.IPAllocation) er
 }
 
 func (r *ipAllocRepo) GetByID(ctx context.Context, id int64) (*domain.IPAllocation, error) {
-	query := `SELECT id, device_id, user_id, virtual_ip, subnet, status, bound_at, released_at, created_at, updated_at
-		FROM nl_ip_alloc WHERE id = ?`
+	query := fmt.Sprintf(`SELECT %s FROM nl_ip_alloc WHERE id = ?`, ipAllocSelectColumns)
 
 	alloc := &domain.IPAllocation{}
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
-		&alloc.ID,
-		&alloc.DeviceID,
-		&alloc.UserID,
-		&alloc.VirtualIP,
-		&alloc.Subnet,
-		&alloc.Status,
-		&alloc.BoundAt,
-		&alloc.ReleasedAt,
-		&alloc.CreatedAt,
-		&alloc.UpdatedAt,
-	)
+	err := r.scanAlloc(r.db.QueryRowContext(ctx, query, id), alloc)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -91,23 +106,26 @@ func (r *ipAllocRepo) GetByID(ctx context.Context, id int64) (*domain.IPAllocati
 	return alloc, nil
 }
 
-func (r *ipAllocRepo) GetByDeviceID(ctx context.Context, deviceID int64) (*domain.IPAllocation, error) {
-	query := `SELECT id, device_id, user_id, virtual_ip, subnet, status, bound_at, released_at, created_at, updated_at
-		FROM nl_ip_alloc WHERE device_id = ? AND status = ?`
+func (r *ipAllocRepo) GetByCode(ctx context.Context, code string) (*domain.IPAllocation, error) {
+	query := fmt.Sprintf(`SELECT %s FROM nl_ip_alloc WHERE alloc_code = ?`, ipAllocSelectColumns)
 
 	alloc := &domain.IPAllocation{}
-	err := r.db.QueryRowContext(ctx, query, deviceID, domain.IPAllocStatusAllocated).Scan(
-		&alloc.ID,
-		&alloc.DeviceID,
-		&alloc.UserID,
-		&alloc.VirtualIP,
-		&alloc.Subnet,
-		&alloc.Status,
-		&alloc.BoundAt,
-		&alloc.ReleasedAt,
-		&alloc.CreatedAt,
-		&alloc.UpdatedAt,
-	)
+	err := r.scanAlloc(r.db.QueryRowContext(ctx, query, code), alloc)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get ip allocation by code: %w", err)
+	}
+
+	return alloc, nil
+}
+
+func (r *ipAllocRepo) GetByDeviceID(ctx context.Context, deviceID int64) (*domain.IPAllocation, error) {
+	query := fmt.Sprintf(`SELECT %s FROM nl_ip_alloc WHERE device_id = ? AND status = ?`, ipAllocSelectColumns)
+
+	alloc := &domain.IPAllocation{}
+	err := r.scanAlloc(r.db.QueryRowContext(ctx, query, deviceID, domain.IPAllocStatusAllocated), alloc)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -119,22 +137,10 @@ func (r *ipAllocRepo) GetByDeviceID(ctx context.Context, deviceID int64) (*domai
 }
 
 func (r *ipAllocRepo) GetByVirtualIP(ctx context.Context, virtualIP string) (*domain.IPAllocation, error) {
-	query := `SELECT id, device_id, user_id, virtual_ip, subnet, status, bound_at, released_at, created_at, updated_at
-		FROM nl_ip_alloc WHERE virtual_ip = ? AND status = ?`
+	query := fmt.Sprintf(`SELECT %s FROM nl_ip_alloc WHERE virtual_ip = ? AND status = ?`, ipAllocSelectColumns)
 
 	alloc := &domain.IPAllocation{}
-	err := r.db.QueryRowContext(ctx, query, virtualIP, domain.IPAllocStatusAllocated).Scan(
-		&alloc.ID,
-		&alloc.DeviceID,
-		&alloc.UserID,
-		&alloc.VirtualIP,
-		&alloc.Subnet,
-		&alloc.Status,
-		&alloc.BoundAt,
-		&alloc.ReleasedAt,
-		&alloc.CreatedAt,
-		&alloc.UpdatedAt,
-	)
+	err := r.scanAlloc(r.db.QueryRowContext(ctx, query, virtualIP, domain.IPAllocStatusAllocated), alloc)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -146,8 +152,7 @@ func (r *ipAllocRepo) GetByVirtualIP(ctx context.Context, virtualIP string) (*do
 }
 
 func (r *ipAllocRepo) GetByUserID(ctx context.Context, userID int64) ([]*domain.IPAllocation, error) {
-	query := `SELECT id, device_id, user_id, virtual_ip, subnet, status, bound_at, released_at, created_at, updated_at
-		FROM nl_ip_alloc WHERE user_id = ? ORDER BY created_at DESC`
+	query := fmt.Sprintf(`SELECT %s FROM nl_ip_alloc WHERE user_id = ? ORDER BY created_at DESC`, ipAllocSelectColumns)
 
 	rows, err := r.db.QueryContext(ctx, query, userID)
 	if err != nil {
@@ -158,18 +163,7 @@ func (r *ipAllocRepo) GetByUserID(ctx context.Context, userID int64) ([]*domain.
 	var allocs []*domain.IPAllocation
 	for rows.Next() {
 		alloc := &domain.IPAllocation{}
-		if err := rows.Scan(
-			&alloc.ID,
-			&alloc.DeviceID,
-			&alloc.UserID,
-			&alloc.VirtualIP,
-			&alloc.Subnet,
-			&alloc.Status,
-			&alloc.BoundAt,
-			&alloc.ReleasedAt,
-			&alloc.CreatedAt,
-			&alloc.UpdatedAt,
-		); err != nil {
+		if err := r.scanAlloc(rows, alloc); err != nil {
 			return nil, fmt.Errorf("failed to scan ip allocation row: %w", err)
 		}
 		allocs = append(allocs, alloc)
@@ -263,8 +257,7 @@ func (r *ipAllocRepo) ReleaseIP(ctx context.Context, id int64) error {
 }
 
 func (r *ipAllocRepo) ListAllocated(ctx context.Context) ([]*domain.IPAllocation, error) {
-	query := `SELECT id, device_id, user_id, virtual_ip, subnet, status, bound_at, released_at, created_at, updated_at
-		FROM nl_ip_alloc WHERE status = ? ORDER BY bound_at DESC`
+	query := fmt.Sprintf(`SELECT %s FROM nl_ip_alloc WHERE status = ? ORDER BY bound_at DESC`, ipAllocSelectColumns)
 
 	rows, err := r.db.QueryContext(ctx, query, domain.IPAllocStatusAllocated)
 	if err != nil {
@@ -275,18 +268,7 @@ func (r *ipAllocRepo) ListAllocated(ctx context.Context) ([]*domain.IPAllocation
 	var allocs []*domain.IPAllocation
 	for rows.Next() {
 		alloc := &domain.IPAllocation{}
-		if err := rows.Scan(
-			&alloc.ID,
-			&alloc.DeviceID,
-			&alloc.UserID,
-			&alloc.VirtualIP,
-			&alloc.Subnet,
-			&alloc.Status,
-			&alloc.BoundAt,
-			&alloc.ReleasedAt,
-			&alloc.CreatedAt,
-			&alloc.UpdatedAt,
-		); err != nil {
+		if err := r.scanAlloc(rows, alloc); err != nil {
 			return nil, fmt.Errorf("failed to scan ip allocation row: %w", err)
 		}
 		allocs = append(allocs, alloc)

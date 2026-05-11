@@ -168,9 +168,9 @@ NLink信令中转一体化服务端、全平台客户端开发、数据库表结
 
 ### 4.5 设备生命周期
 
-- **设备上线**：携带Token连接服务端 → 验证Token → 自动出现在设备列表
+- **设备上线**：客户端通过 QUIC 信令流发送 auth 消息（携带 token、device_key、device_name、lan_ip、os_type）→ 服务端验证 Token → 根据 device_key 查找或注册设备 → 更新设备信息并标记上线 → 设备自动出现在设备列表
 
-- **心跳保活**：3秒间隔定时心跳，服务端判定在线状态
+- **心跳保活**：3秒间隔定时心跳，心跳仅携带 timestamp，服务端仅更新内存缓存中的 LastSeen 时间，不做数据库写操作
 
 - **离线判定**：连续3次心跳超时（9秒），标记离线，10秒内释放虚拟IP资源
 
@@ -184,12 +184,17 @@ NLink信令中转一体化服务端、全平台客户端开发、数据库表结
 
 ### 4.7 设备网络信息
 
-设备上线时需上报：
-- 内网IP（lan_ip）
-- 内网网段（lan_subnet）
-- 公网IP（public_ip）
-- NAT类型（nat_type）
-- 公网端口（public_port）
+设备认证（auth）时需上报：
+- device_key：设备唯一标识（Windows: BIOS UUID，Linux: /etc/machine-id，Android: Settings.Secure.ANDROID_ID）
+- device_name：设备名称
+- lan_ip：局域网IP
+- os_type：操作系统类型（1=Windows, 2=Linux, 3=macOS, 4=Android, 5=iOS）
+
+服务端在设备上线（DeviceOnline）时自动获取：
+- public_ip：公网IP（从 QUIC 连接地址获取）
+- public_port：公网端口（从 QUIC 连接地址获取）
+
+所有字段在 auth 时写入数据库，心跳不再更新任何设备信息。
 
 ---
 
@@ -275,19 +280,19 @@ NLink信令中转一体化服务端、全平台客户端开发、数据库表结
 
 - 密码找回、重置
 
-- 用户信息查询、修改
-
 ### 6.3 设备全生命周期管理（MySQL落地存储）
 
-- 设备首次接入携带Token，验证后生成唯一DeviceID
+- 设备首次接入通过 QUIC 信令流发送 auth 消息，携带 token + device_key，验证后自动注册并生成设备记录（device_id 列存储 device_key 值）
+
+- auth 消息同时携带 device_name、lan_ip、os_type，服务端在认证时写入数据库
 
 - 支持用户设置设备名称、分组
 
-- 3秒间隔定时心跳检测，结合内存缓存快速判定在线/离线状态
+- 3秒间隔定时心跳检测，心跳仅更新内存缓存中的 LastSeen 时间，不执行数据库写操作
 
-- 异常断电、网络闪退自动识别，10秒内标记设备离线，释放虚拟IP资源
+- 心跳超时（9秒未响应）标记设备离线，更新数据库 status=0，释放虚拟IP资源
 
-- 用户可主动删除设备，删除后立即释放虚拟IP
+- 所有字段更新使用 COALESCE(NULLIF(...)) 保护，空值不会覆盖已有数据
 
 - 设备数量上限控制（每用户10台）
 
@@ -395,13 +400,18 @@ NLink信令中转一体化服务端、全平台客户端开发、数据库表结
 
 ### 7.3 设备管理模块
 
-- 设备上线（携带Token）
+- 设备上线（通过 QUIC 信令流发送 auth 消息，携带 token、device_key、device_name、lan_ip、os_type）
 
-- 设备列表展示（名称、分组、在线状态）
+- 设备列表展示（device_code、名称、分组、在线状态、虚拟IP）
+
+- 设备唯一标识体系：
+  - `device_code`：业务标识（格式 `DEV_ULID`，服务端生成，外部展示、API交互用）
+  - `device_key`：硬件标识（Windows=BIOS UUID，用于去重注册）
+  - `device_id`：内部标识（数据库自增ID，QUIC协议内部路由用，客户端不展示）
 
 - 设备命名、分组设置
 
-- 设备删除
+- 设备删除（通过 device_code 调用 `/api/devices/{code}`）
 
 - 虚拟IP显示
 
@@ -417,7 +427,9 @@ NLink信令中转一体化服务端、全平台客户端开发、数据库表结
 
 ### 7.5 端口转发模块
 
-- 设备列表中对目标设备配置端口转发规则（本地端口 → 目标设备端口）
+- 端口转发规则使用 `rule_code`（格式 `PFR_ULID`）作为唯一标识
+
+- 设备列表中对目标设备配置端口转发规则（本地端口 → 目标设备端口，目标设备通过 device_code 标识）
 
 - 支持TCP和UDP两种协议
 
@@ -581,8 +593,13 @@ NLink信令中转一体化服务端、全平台客户端开发、数据库表结
 ### 10.2 设备上线流程
 
 ```
-客户端启动 → 读取本地Token → 携带Token连接服务端 → 验证Token
-→ 获取用户设备列表 → 判定连接模式 → 完成上线
+客户端启动 → 获取设备唯一标识（device_key）
+→ 建立 QUIC 连接 → 打开信令流（首字节 0x01）
+→ 发送 auth 消息（token, device_key, device_name, lan_ip, os_type）
+→ 服务端验证 Token → 根据 device_key 查找或注册设备
+→ 更新设备信息（status=1, device_name, lan_ip, public_ip 等）
+→ 返回 device_id + assigned_ip
+→ 完成上线
 ```
 
 ### 10.3 设备连接流程

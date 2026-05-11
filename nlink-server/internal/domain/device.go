@@ -16,8 +16,9 @@ const (
 // Device represents a device in the nl_device table.
 type Device struct {
 	ID            int64          `json:"id"`
+	DeviceCode    string         `json:"device_code"`
 	UserID        int64          `json:"user_id"`
-	DeviceID      string         `json:"device_id"`
+	DeviceKey     string         `json:"device_key"`
 	DeviceName    string         `json:"device_name"`
 	GroupName     string         `json:"group_name"`
 	Status        DeviceStatus   `json:"status"`

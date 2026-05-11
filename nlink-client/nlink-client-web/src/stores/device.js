@@ -1,40 +1,40 @@
-import { ref, computed } from 'vue';
-import { defineStore } from 'pinia';
+import { ref, computed } from "vue";
+import { defineStore } from "pinia";
 import {
   getDevices as apiGetDevices,
   deleteDevice as apiDeleteDevice,
   updateDevice as apiUpdateDevice,
-} from '../api/device';
-import { db } from '../db';
+} from "../api/device";
+import { db } from "../db";
 
 /**
  * 将服务端 DeviceResponse 字段映射为前端 DeviceCard 期望的字段
  */
-const OS_MAP = { 1: 'Windows', 2: 'Linux', 3: 'macOS', 4: 'Android', 5: 'iOS' };
+const OS_MAP = { 1: "Windows", 2: "Linux", 3: "macOS", 4: "Android", 5: "iOS" };
 
 function mapDevice(d) {
   return {
     id: d.id,
-    name: d.device_name || d.name || '',
-    type: d.type || 'device_unknown',
-    innerIp: d.lan_ip || d.innerIp || '',
-    outerIp: d.public_ip || d.outerIp || '',
-    os: OS_MAP[d.os_type] || d.os || '',
-    version: d.client_version || d.version || '',
-    ipv6: d.ipv6 || '',
-    status: (d.status || 'offline').toUpperCase(),
-    deviceId: d.device_id || '',
-    natType: d.nat_type || '',
-    lastSeen: d.last_seen || '',
-    createdAt: d.created_at || '',
+    name: d.device_name || d.name || "",
+    type: d.type || "device_unknown",
+    innerIp: d.lan_ip || d.innerIp || "",
+    outerIp: d.public_ip || d.outerIp || "",
+    os: OS_MAP[d.os_type] || d.os || "",
+    version: d.client_version || d.version || "",
+    ipv6: d.ipv6 || "",
+    status: (d.status || "offline").toUpperCase(),
+    deviceCode: d.device_code || "",
+    natType: d.nat_type || "",
+    lastSeen: d.last_seen || "",
+    createdAt: d.created_at || "",
   };
 }
 
-export const useDeviceStore = defineStore('device', () => {
+export const useDeviceStore = defineStore("device", () => {
   const devices = ref([]);
   const loading = ref(false);
-  const onlineCount = computed(() =>
-    devices.value.filter((d) => d.status === 'ONLINE').length
+  const onlineCount = computed(
+    () => devices.value.filter((d) => d.status === "ONLINE").length,
   );
 
   async function fetchDevices() {
@@ -52,11 +52,11 @@ export const useDeviceStore = defineStore('device', () => {
           await db.devices.bulkAdd(mapped);
         }
       } catch (cacheErr) {
-        console.warn('[DeviceStore] IndexedDB cache failed:', cacheErr.message);
+        console.warn("[DeviceStore] IndexedDB cache failed:", cacheErr.message);
       }
     } catch (err) {
       // API 失败时从本地缓存加载
-      console.error('[DeviceStore] fetch error:', err.message);
+      console.error("[DeviceStore] fetch error:", err.message);
       devices.value = await db.devices.toArray();
     } finally {
       loading.value = false;

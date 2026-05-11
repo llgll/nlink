@@ -10,6 +10,7 @@ import (
 	"github.com/nlink/nlink-server/internal/cache"
 	"github.com/nlink/nlink-server/internal/domain"
 	"github.com/nlink/nlink-server/internal/repository"
+	"github.com/nlink/nlink-server/pkg/codegen"
 	"go.uber.org/zap"
 )
 
@@ -22,6 +23,9 @@ type Manager interface {
 	// GetDevice retrieves a device by ID.
 	// GetDevice 通过 ID 获取设备信息。
 	GetDevice(ctx context.Context, deviceID int64) (*domain.Device, error)
+	// GetDeviceByCode retrieves a device by its business code.
+	// GetDeviceByCode 通过业务Code获取设备信息。
+	GetDeviceByCode(ctx context.Context, code string) (*domain.Device, error)
 	// GetDeviceByKey retrieves a device by its unique key.
 	// GetDeviceByKey 通过设备唯一密钥获取设备信息。
 	GetDeviceByKey(ctx context.Context, key string) (*domain.Device, error)
@@ -40,9 +44,13 @@ type Manager interface {
 	// DeviceOnline marks a device as online and updates its info in cache and DB.
 	// DeviceOnline 将设备标记为上线，并更新缓存和数据库中的设备信息。
 	DeviceOnline(ctx context.Context, deviceID int64, connID, deviceName, publicAddr, localAddr string) error
-	// ProcessHeartbeat processes a device heartbeat and updates deviceName/lanIP.
-	// ProcessHeartbeat 处理设备心跳，并更新设备名和内网IP。
-	ProcessHeartbeat(ctx context.Context, deviceID int64, deviceName, lanIP string) bool
+	// DeviceOffline marks a device as offline and updates cache and DB.
+	// DeviceOffline 将设备标记为离线，并更新缓存和数据库。
+	DeviceOffline(ctx context.Context, deviceID int64) error
+	// StartStaleChecker starts a background goroutine that periodically checks
+	// for devices whose heartbeat has timed out, and marks them offline.
+	// StartStaleChecker 启动后台协程，定期检查心跳超时的设备并标记为离线。
+	StartStaleChecker(interval time.Duration)
 	// AssignVirtualIP assigns a virtual IP to a device (mesh join).
 	// AssignVirtualIP 为设备分配虚拟 IP（加入组网）。
 	AssignVirtualIP(ctx context.Context, deviceID int64, virtualIP string) error
@@ -78,8 +86,6 @@ type manager struct {
 	// logger 是结构化日志实例。
 	limit *LimitChecker // limit enforces per-user device count limits.
 	// limit 执行每用户设备数量限制。
-	hb *HeartbeatProcessor // hb processes device heartbeats.
-	// hb 处理设备心跳。
 	lifecycle *LifecycleManager // lifecycle manages device online/offline transitions.
 	// lifecycle 管理设备上下线状态转换。
 }
@@ -94,7 +100,6 @@ func NewManager(deviceRepo repository.DeviceRepository, c *cache.Cache, cfg conf
 		logger:     logger.Named("device-manager"),
 	}
 	m.limit = NewLimitChecker(deviceRepo, cfg.User.MaxDevices, logger)
-	m.hb = NewHeartbeatProcessor(deviceRepo, c, cfg.Cache.HeartbeatTimeout, logger)
 	m.lifecycle = NewLifecycleManager(deviceRepo, c, logger)
 	return m
 }
@@ -112,8 +117,9 @@ func (m *manager) RegisterDevice(ctx context.Context, userID int64, name, device
 
 	now := time.Now()
 	device := &domain.Device{
+		DeviceCode: codegen.Generate(codegen.EntityDevice),
 		UserID:     userID,
-		DeviceID:   deviceKey,
+		DeviceKey:  deviceKey,
 		DeviceName: name,
 		Status:     domain.DeviceStatusOffline,
 		CreatedAt:  now,
@@ -145,9 +151,11 @@ func (m *manager) RegisterDevice(ctx context.Context, userID int64, name, device
 // deviceFromCache 将缓存中的 DeviceState 转换为 domain.Device。
 func deviceFromCache(state *cache.DeviceState) *domain.Device {
 	d := &domain.Device{
-		ID:       state.DeviceID,
-		UserID:   state.UserID,
-		DeviceID: state.DeviceKey,
+		ID:         state.DeviceID,
+		DeviceCode: state.DeviceCode,
+		UserID:     state.UserID,
+		DeviceKey:  state.DeviceKey,
+		DeviceName: state.DeviceName,
 	}
 	if state.Online {
 		d.Status = domain.DeviceStatusOnline
@@ -173,10 +181,12 @@ func deviceFromCache(state *cache.DeviceState) *domain.Device {
 // deviceToCache 将 domain.Device 转换为缓存中的 DeviceState。
 func deviceToCache(d *domain.Device) *cache.DeviceState {
 	state := &cache.DeviceState{
-		DeviceID:  d.ID,
-		UserID:    d.UserID,
-		DeviceKey: d.DeviceID,
-		Online:    d.Status == domain.DeviceStatusOnline,
+		DeviceID:   d.ID,
+		DeviceCode: d.DeviceCode,
+		UserID:     d.UserID,
+		DeviceKey:  d.DeviceKey,
+		DeviceName: d.DeviceName,
+		Online:     d.Status == domain.DeviceStatusOnline,
 	}
 	if d.VirtualIP.Valid {
 		state.AssignedIP = d.VirtualIP.String
@@ -218,7 +228,27 @@ func (m *manager) GetDevice(ctx context.Context, deviceID int64) (*domain.Device
 	// 用数据库结果更新缓存。
 	state := deviceToCache(device)
 	m.cache.SetDevice(state)
-	m.cache.SetDeviceKeyMapping(device.DeviceID, state)
+	m.cache.SetDeviceKeyMapping(device.DeviceKey, state)
+	m.cache.AddUserDevice(device.UserID, device.ID)
+
+	return device, nil
+}
+
+func (m *manager) GetDeviceByCode(ctx context.Context, code string) (*domain.Device, error) {
+	// Query database by device_code.
+	// 通过 device_code 查询数据库。
+	device, err := m.deviceRepo.GetByCode(ctx, code)
+	if err != nil {
+		return nil, fmt.Errorf("get device by code from db: %w", err)
+	}
+	if device == nil {
+		return nil, fmt.Errorf("device not found: %s", code)
+	}
+
+	// Update cache with DB result.
+	state := deviceToCache(device)
+	m.cache.SetDevice(state)
+	m.cache.SetDeviceKeyMapping(device.DeviceKey, state)
 	m.cache.AddUserDevice(device.UserID, device.ID)
 
 	return device, nil
@@ -231,9 +261,9 @@ func (m *manager) GetDeviceByKey(ctx context.Context, key string) (*domain.Devic
 		return deviceFromCache(state), nil
 	}
 
-	// Query database by device_id.
-	// 通过 device_id 查询数据库。
-	device, err := m.deviceRepo.GetByDeviceID(ctx, key)
+	// Query database by device_key.
+	// 通过 device_key 查询数据库。
+	device, err := m.deviceRepo.GetByDeviceKey(ctx, key)
 	if err != nil {
 		return nil, fmt.Errorf("get device by key from db: %w", err)
 	}
@@ -245,7 +275,7 @@ func (m *manager) GetDeviceByKey(ctx context.Context, key string) (*domain.Devic
 	// 用数据库结果更新缓存。
 	state := deviceToCache(device)
 	m.cache.SetDevice(state)
-	m.cache.SetDeviceKeyMapping(device.DeviceID, state)
+	m.cache.SetDeviceKeyMapping(device.DeviceKey, state)
 	m.cache.AddUserDevice(device.UserID, device.ID)
 
 	return device, nil
@@ -279,7 +309,7 @@ func (m *manager) GetUserDevices(ctx context.Context, userID int64) ([]*domain.D
 	for _, d := range dbDevices {
 		state := deviceToCache(d)
 		m.cache.SetDevice(state)
-		m.cache.SetDeviceKeyMapping(d.DeviceID, state)
+		m.cache.SetDeviceKeyMapping(d.DeviceKey, state)
 		m.cache.AddUserDevice(d.UserID, d.ID)
 	}
 
@@ -297,7 +327,7 @@ func (m *manager) UpdateDevice(ctx context.Context, device *domain.Device) error
 	// 更新缓存。
 	state := deviceToCache(device)
 	m.cache.SetDevice(state)
-	m.cache.SetDeviceKeyMapping(device.DeviceID, state)
+	m.cache.SetDeviceKeyMapping(device.DeviceKey, state)
 
 	return nil
 }
@@ -325,8 +355,12 @@ func (m *manager) DeviceOnline(ctx context.Context, deviceID int64, connID, devi
 	return m.lifecycle.DeviceOnline(deviceID, connID, deviceName, publicAddr, localAddr)
 }
 
-func (m *manager) ProcessHeartbeat(ctx context.Context, deviceID int64, deviceName, lanIP string) bool {
-	return m.hb.ProcessHeartbeat(deviceID, deviceName, lanIP)
+func (m *manager) DeviceOffline(ctx context.Context, deviceID int64) error {
+	return m.lifecycle.DeviceOffline(deviceID)
+}
+
+func (m *manager) StartStaleChecker(interval time.Duration) {
+	m.lifecycle.StartStaleChecker(interval)
 }
 
 func (m *manager) AssignVirtualIP(ctx context.Context, deviceID int64, virtualIP string) error {

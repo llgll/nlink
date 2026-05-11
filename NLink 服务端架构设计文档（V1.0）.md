@@ -295,52 +295,79 @@ nlink-server/
 | 网络切换 | 连接断开，重新握手 | 连接迁移，不断连 |
 | 部署复杂度 | 开放3个端口 | 开放1个端口 |
 
-#### 3.1.2 QUIC 连接建立与Token校验
+#### 3.1.2 QUIC 连接建立与认证
 
 ```
-设备发起QUIC连接（UDP :8080）
+设备发起 QUIC 连接（UDP :8080）
     │
     ▼
-QUIC握手（内置TLS 1.3，1-RTT）
+QUIC 握手（内置 TLS 1.3，1-RTT）
     │
     ▼
-打开信令流（Stream 1）
+打开信令流（首字节 0x01 标识信令流类型）
     │
     ▼
-设备发送Token
+发送 auth 认证消息：
+  {token, device_key, device_name, lan_ip, os_type}
     │
     ▼
-验证Token有效性
+验证 Token 有效性
     │
-    ├── 无效 ──► 关闭连接
+    ├── 无效 → 返回错误，关闭连接
     │
-    └── 有效 ──► 继续设备上线流程
+    └── 有效 → 根据 device_key 查找设备
+        │
+        ├── 设备已存在 → 返回已有设备信息
+        │
+        └── 设备不存在 → 注册新设备
+            │
+            ▼
+        写入 nl_device 表
+            │
+            ▼
+        缓存设备状态
+    │
+    ▼
+更新设备可选字段（os_type / lan_ip / device_name）
+    │
+    ▼
+调用 DeviceOnline 标记上线
+    │
+    ├── 更新缓存：Online, ConnID, DeviceName, PublicAddr, LocalAddr
+    │
+    └── 更新数据库：status=1, last_heartbeat, device_name, lan_ip, public_ip 等
+        （所有字段使用 COALESCE 保护，空值不覆盖已有数据）
+    │
+    ▼
+返回 auth_resp：{device_id, assigned_ip}
 ```
 
 **连接管理要点**：
-- 单QUIC连接绑定单设备（Connection ↔ DeviceID）
-- Token无效立即关闭连接
-- 空闲超时自动断开（默认60秒无消息）
+- 单 QUIC 连接绑定单设备（Connection ↔ DeviceID）
+- Token 无效立即关闭连接
+- 空闲超时自动断开（默认 60 秒无消息）
 - 异常断连自动触发离线流程
-- 网络切换（WiFi↔4G）时QUIC自动迁移连接，不断连
-- 重连时支持0-RTT快速恢复
+- 网络切换（WiFi↔4G）时 QUIC 自动迁移连接，不断连
+- 重连时支持 0-RTT 快速恢复
+- `device_key` 是设备唯一标识，存储在 `nl_device.device_id` 列
+- 心跳仅更新缓存 LastSeen，不做数据库写操作
 
 #### 3.1.3 消息路由（信令流）
 
-信令流使用双向Stream，消息格式保持不变：
+信令流使用双向 Stream，消息格式为 4 字节大端序长度前缀 + JSON：
 
-| 消息类型 | 处理模块 | 说明 |
-|---------|---------|------|
-| `AUTH_TOKEN` | network.quic | Token认证 |
-| `DEVICE_REGISTER` | device.manager | 设备注册入网 |
-| `HEARTBEAT` | device.heartbeat | 心跳上报 |
-| `NAT_REPORT` | nat.detector | NAT类型上报 |
-| `P2P_REQUEST` | p2p.signaler | P2P打洞请求 |
-| `DEVICE_OFFLINE` | device.lifecycle | 设备主动下线 |
-| `USER_DEVICE_LIST` | device.manager | 获取用户设备列表 |
-| `PF_RULE_SYNC` | portforward.manager | 端口转发规则同步 |
-| `PF_PUNCH_REQ` | portforward.signaler | 端口转发打洞请求 |
-| `PF_PUNCH_RESP` | portforward.signaler | 端口转发打洞响应 |
+| 消息类型 | 方向 | 处理模块 | 说明 |
+|---------|------|---------|------|
+| `auth` | 客户端→服务端 | quic.handler | 认证（token + device_key + device_name + lan_ip + os_type） |
+| `auth_resp` | 服务端→客户端 | quic.handler | 认证响应（device_id, assigned_ip） |
+| `heartbeat` | 客户端→服务端 | cache | 心跳（仅 timestamp，仅更新缓存） |
+| `heartbeat_resp` | 服务端→客户端 | cache | 心跳响应（timestamp） |
+| `punch_request` | 客户端→服务端 | p2p.signaler | P2P 打洞请求 |
+| `punch_offer` | 服务端→客户端 | p2p.signaler | 打洞参数下发 |
+| `punch_answer` | 客户端→服务端 | p2p.signaler | 打洞应答 |
+| `rule_create` | 客户端→服务端 | portforward.manager | 创建端口转发规则 |
+| `rule_delete` | 客户端→服务端 | portforward.manager | 删除端口转发规则 |
+| `rule_list` | 客户端→服务端 | portforward.manager | 查询端口转发规则列表 |
 
 #### 3.1.4 中转服务（复用QUIC连接）
 
@@ -460,38 +487,52 @@ type TokenRefreshResp struct {
 
 #### 3.3.2 设备管理模块
 
-**职责**：设备Token鉴权、上线、心跳、离线、删除、数量限制
+**职责**：设备 Token 鉴权、上线、心跳、离线、删除、数量限制
 
 **设备上线流程**：
 
 ```
-设备携带Token连接
+客户端发送 auth 消息（token + device_key + device_name + lan_ip + os_type）
     │
     ▼
-验证Token
+验证 Token 有效性
     │
     ▼
-查询用户设备数量
+根据 device_key 查询设备
+    │
+    ├── 设备已存在 → 返回已有设备信息
+    │
+    └── 设备不存在 → 注册新设备
+        │
+        ▼
+    查询用户设备数量
+        │
+        ▼
+    检查是否≥10台
+        │
+        ├── 是 → 拒绝，返回错误码：DEVICE_LIMIT_EXCEEDED
+        │
+        └── 否 → 写入 nl_device 表（device_id = device_key）
     │
     ▼
-检查是否≥10台
-    │
-    ├── 是 → 拒绝，返回错误码：DEVICE_LIMIT_EXCEEDED
-    │
-    └── 否 → 继续
+更新设备可选字段（os_type / lan_ip / device_name）
     │
     ▼
-生成DeviceID
+调用 DeviceOnline 标记上线
+    │
+    ├── 更新缓存：Online=true, ConnID, DeviceName, PublicAddr, LocalAddr
+    │
+    └── 更新数据库：status=1, last_heartbeat, device_name, lan_ip, public_ip 等
     │
     ▼
-创建设备记录
-    │
-    ▼
-分配虚拟IP
-    │
-    ▼
-返回：DeviceID + VirtualIP + 用户设备列表
+返回：device_id（自增ID）+ assigned_ip（已分配虚拟IP）
 ```
+
+**心跳处理**：
+- 心跳仅携带 timestamp
+- 服务端仅更新内存缓存中的 LastSeen 时间
+- 不做数据库写操作
+- 连续 3 次心跳超时（9 秒）标记设备离线
 
 **设备列表数据结构**：
 
@@ -743,22 +784,25 @@ type PortForwardRuleCache struct {
 ### 4.2 设备上线流程
 
 ```
-设备A                          服务端
-  │                              │
-  │──①WebSocket连接───────────►│
-  │                              │──②要求Token
-  │◄──③发送Token───────────────│
-  │                              │──④验证Token
-  │                              │──⑤查询用户设备数
-  │                              │──⑥检查是否≥10台
-  │                              │──⑦生成DeviceID
-  │                              │──⑧创建设备记录
-  │                              │──⑨分配虚拟IP
-  │                              │──⑩查询用户设备列表
-  │◄──⑪返回上线成功────────────│
-  │  (DeviceID, VirtualIP,      │
-  │   DeviceList)                │
-  │                              │
+客户端                              服务端
+  │                                    │
+  │──①建立 QUIC 连接─────────────────►│
+  │                                    │──②QUIC 握手（TLS 1.3）
+  │                                    │
+  │──③打开信令流（首字节 0x01）───────►│
+  │                                    │
+  │──④发送 auth 消息─────────────────►│
+  │   {token, device_key,              │──⑤验证 Token
+  │    device_name, lan_ip, os_type}   │──⑥根据 device_key 查找/注册设备
+  │                                    │──⑦更新设备信息
+  │                                    │──⑧调用 DeviceOnline 标记上线
+  │                                    │   （更新缓存 + 数据库）
+  │◄──⑨返回 auth_resp────────────────│
+  │   {device_id, assigned_ip}         │
+  │                                    │
+  │──⑩启动心跳（每3秒, timestamp）───►│──⑪更新缓存 LastSeen
+  │◄──⑫心跳响应（timestamp）─────────│
+  │                                    │
 ```
 
 ### 4.3 按需P2P打洞流程
@@ -1042,18 +1086,22 @@ log:
 
 **QUIC信令消息格式**：
 
-信令通过QUIC双向Stream传输，消息格式保持JSON：
+信令通过QUIC双向Stream传输，消息格式为4字节大端序长度前缀 + JSON Body：
 
+```
++------------------+-------------------+
+| Length (4 bytes)  | JSON Body         |
+| Big-endian uint32 | (Length bytes)    |
++------------------+-------------------+
+```
+
+JSON Body格式：
 ```json
 {
-  "version": "1.0",
-  "type": "P2P_REQUEST",
-  "device_id": "abc123def456",
-  "timestamp": 1700000000,
-  "payload": {
-    "target_device_id": "xyz789uvw012"
-  },
-  "signature": "hmac_sha256_hash"
+  "type": "auth",
+  "request_id": "optional-request-id",
+  "device_id": 123,
+  "payload": { ... }
 }
 ```
 
@@ -1061,18 +1109,75 @@ log:
 
 | type | 方向 | 说明 |
 |------|------|------|
-| `AUTH_TOKEN` | 客户端→服务端 | Token认证 |
-| `DEVICE_REGISTER` | 客户端→服务端 | 设备注册 |
-| `HEARTBEAT` | 客户端→服务端 | 心跳上报 |
-| `P2P_REQUEST` | 客户端→服务端 | P2P打洞请求 |
-| `PF_RULE_CREATE` | 客户端→服务端 | 创建端口转发规则 |
-| `PF_RULE_UPDATE` | 客户端→服务端 | 更新端口转发规则 |
-| `PF_RULE_DELETE` | 客户端→服务端 | 删除端口转发规则 |
-| `PF_RULE_LIST` | 客户端→服务端 | 查询端口转发规则列表 |
-| `PF_RULE_SYNC` | 服务端→客户端 | 规则变更同步推送 |
-| `PF_PUNCH_REQ` | 源设备→服务端→目标设备 | 端口转发P2P打洞请求 |
-| `PF_PUNCH_RESP` | 目标设备→服务端→源设备 | 端口转发P2P打洞响应 |
-| `PF_TUNNEL_STATUS` | 服务端→客户端 | 隧道状态变更通知 |
+| `auth` | 客户端→服务端 | 认证（token, device_key, device_name, lan_ip, os_type） |
+| `auth_resp` | 服务端→客户端 | 认证响应（success, device_id, assigned_ip, error） |
+| `heartbeat` | 客户端→服务端 | 心跳（仅 timestamp） |
+| `heartbeat_resp` | 服务端→客户端 | 心跳响应（timestamp） |
+| `device_online` | 服务端→客户端 | 设备上线通知广播 |
+| `device_offline` | 服务端→客户端 | 设备离线通知广播 |
+| `device_list` | 服务端→客户端 | 设备列表 |
+| `virtual_ip_assigned` | 服务端→客户端 | 虚拟IP分配通知 |
+| `punch_request` | 客户端→服务端 | P2P 打洞请求 |
+| `punch_offer` | 服务端→客户端 | 打洞参数下发 |
+| `punch_answer` | 客户端→服务端 | 打洞应答 |
+| `punch_result` | 服务端→客户端 | 打洞结果 |
+| `rule_create` | 客户端→服务端 | 创建端口转发规则 |
+| `rule_delete` | 客户端→服务端 | 删除端口转发规则 |
+| `rule_list` | 客户端→服务端 | 查询规则列表 |
+| `rule_create_resp` | 服务端→客户端 | 规则创建响应 |
+| `rule_delete_resp` | 服务端→客户端 | 规则删除响应 |
+| `rule_list_resp` | 服务端→客户端 | 规则列表响应 |
+| `error` | 服务端→客户端 | 错误响应 |
+
+**认证消息格式（auth）**：
+```json
+{
+  "type": "auth",
+  "request_id": "req-12345",
+  "payload": {
+    "token": "用户token",
+    "device_key": "设备唯一标识",
+    "device_name": "设备名称",
+    "lan_ip": "192.168.1.100",
+    "os_type": "windows"
+  }
+}
+```
+
+**认证响应格式（auth_resp）**：
+```json
+{
+  "type": "auth_resp",
+  "request_id": "req-12345",
+  "payload": {
+    "success": true,
+    "device_id": 123,
+    "assigned_ip": "10.10.0.1",
+    "error": ""
+  }
+}
+```
+
+**心跳消息格式（heartbeat）**：
+```json
+{
+  "type": "heartbeat",
+  "device_id": 123,
+  "payload": {
+    "timestamp": 1700000000
+  }
+}
+```
+
+**心跳响应格式（heartbeat_resp）**：
+```json
+{
+  "type": "heartbeat_resp",
+  "payload": {
+    "timestamp": 1700000000
+  }
+}
+```
 
 **端口转发数据通道（QUIC Stream）**：
 

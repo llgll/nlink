@@ -24,6 +24,9 @@ type User struct {
 	// ID is the primary key of the user.
 	// ID 是用户的主键。
 	ID int64 `json:"id" db:"id"`
+	// UserCode is the globally unique business code for the user (format: USR_ULID).
+	// UserCode 是用户的全局唯一业务Code（格式: USR_ULID）。
+	UserCode string `json:"user_code" db:"user_code"`
 	// Email is the user's email address, used for login.
 	// Email 是用户的邮箱地址，用于登录。
 	Email string `json:"email" db:"email"`

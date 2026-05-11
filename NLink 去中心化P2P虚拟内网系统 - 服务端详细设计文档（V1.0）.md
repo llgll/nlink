@@ -209,46 +209,94 @@ bcrypt比对密码
 #### 3.2.1 设备上线流程
 
 ```
-设备携带Token连接WebSocket
+客户端通过 QUIC 连接到服务端
     │
     ▼
-验证Token有效性
+打开信令流（首字节 0x01 标识信令流类型）
     │
     ▼
-查询用户当前设备数量
+发送 auth 认证消息：
+  - token: 认证令牌
+  - device_key: 设备唯一标识（Windows: BIOS UUID）
+  - device_name: 设备名称
+  - lan_ip: 局域网IP
+  - os_type: 操作系统类型 (1=Windows, 2=Linux, 3=macOS, 4=Android, 5=iOS)
     │
     ▼
-检查是否≥10台
-    │
-    ├── 是 → 拒绝上线，返回"设备数量已达上限"
-    │
-    └── 否 → 继续
+服务端验证 Token 有效性
     │
     ▼
-生成全局唯一DeviceID
+根据 device_key 查询设备
+    │
+    ├── 设备已存在 → 返回已有设备信息
+    │
+    └── 设备不存在 → 注册新设备
+        │
+        ▼
+    写入 nl_device 表（device_id = device_key, device_name, status=offline）
+        │
+        ▼
+    缓存设备状态
     │
     ▼
-创建设备记录（nl_device表）
+更新设备可选字段（os_type / lan_ip / device_name）
     │
     ▼
-分配虚拟IP（nl_ip_alloc表）
+调用 DeviceOnline 标记设备上线
     │
-    ▼
-更新内存缓存
+    ├── 更新缓存：Online=true, ConnID, DeviceName, PublicAddr, LocalAddr
     │
-    ▼
-返回DeviceID + 虚拟IP + 用户设备列表
+    └── 更新数据库：status=1, last_heartbeat, device_name, lan_ip, public_ip 等
+        │
+        ▼
+返回 auth_resp 消息（device_id, assigned_ip）
 ```
+
+**关键设计说明**：
+
+- 认证使用 QUIC 信令流，消息格式为 **4 字节大端序长度前缀 + JSON**
+- `device_key` 是设备唯一标识，存储在 `nl_device.device_id` 列
+- 新设备注册时 `device_name` 可能为空（客户端可选发送），后续心跳不会更新
+- `DeviceOnline` 更新所有字段时使用 `COALESCE(NULLIF(...))` 保护，空值不会覆盖已有数据
+- `lan_ip`、`public_ip`、`public_port` 都有 COALESCE 保护
+- 设备认证成功后**不自动分配虚拟 IP**，需要后续通过 `virtual_ip_assigned` 消息分配
 
 #### 3.2.2 心跳机制
 
 - 上报周期：3秒
-- 携带信息：设备状态、网络信息（lan_ip, lan_subnet, public_ip, nat_type）
-- 服务端处理：更新内存缓存LastSeen，异步更新MySQL
+- 心跳消息仅携带 timestamp（时间戳），**不携带设备状态、网络信息**（这些在 auth 时已更新）
+- 服务端处理：仅更新内存缓存中的 LastSeen 时间，**不做数据库写操作**
+- 超时判定：连续 3 次心跳超时（9秒），标记设备离线
+- 离线处理：标记缓存状态为离线，更新数据库 status=0
+
+**心跳请求消息格式**：
+
+```json
+{
+  "type": "heartbeat",
+  "device_id": 123,
+  "payload": {
+    "timestamp": 1710000000000
+  }
+}
+```
+
+**心跳响应消息格式**：
+
+```json
+{
+  "type": "heartbeat_resp",
+  "payload": {
+    "timestamp": 1710000000000
+  }
+}
+```
 
 #### 3.2.3 离线判定
 
 - 连续3次心跳超时（9秒），标记离线
+- 心跳超时检测**仅检查内存缓存**（LastSeen 时间），不涉及数据库查询
+- 确认离线后更新数据库 status=0
 - 10秒内自动回收虚拟IP资源
 - 推送状态变更给该用户的其他在线设备
 
@@ -270,7 +318,7 @@ bcrypt比对密码
 清理内存缓存
     │
     ▼
-如果设备在线，断开WebSocket连接
+如果设备在线，断开 QUIC 连接
     │
     ▼
 返回删除成功
@@ -721,12 +769,14 @@ port_forward:
 -- 用户表
 CREATE TABLE `nl_user` (
   `id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  `user_code` VARCHAR(32) NOT NULL COMMENT '用户全局唯一业务Code（格式: USR_ULID）',
   `email` VARCHAR(128) NOT NULL COMMENT '邮箱',
   `password_hash` VARCHAR(256) NOT NULL COMMENT '密码哈希(bcrypt)',
   `nickname` VARCHAR(64) DEFAULT '' COMMENT '昵称',
   `status` TINYINT NOT NULL DEFAULT 0 COMMENT '0未激活 1正常 2禁用',
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY `uk_user_code` (`user_code`),
   UNIQUE KEY `uk_email` (`email`),
   KEY `idx_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表';
@@ -746,22 +796,26 @@ CREATE TABLE `nl_user_token` (
 -- 设备主表
 CREATE TABLE `nl_device` (
   `id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  `device_code` VARCHAR(32) NOT NULL COMMENT '设备全局唯一业务Code（格式: DEV_ULID，服务器生成，外部展示用）',
   `user_id` BIGINT UNSIGNED NOT NULL COMMENT '所属用户ID',
-  `device_id` VARCHAR(64) NOT NULL COMMENT '全局唯一设备ID',
-  `device_name` VARCHAR(128) DEFAULT '' COMMENT '设备名称',
+  `device_key` VARCHAR(64) NOT NULL COMMENT '设备硬件唯一标识（客户端上报，Windows为BIOS UUID，用于去重注册）',
+  `device_name` VARCHAR(128) DEFAULT '' COMMENT '设备名称（auth 时可选发送，后续心跳不更新）',
   `group_name` VARCHAR(64) DEFAULT 'default' COMMENT '分组',
   `status` TINYINT NOT NULL DEFAULT 0 COMMENT '0离线 1在线',
-  `virtual_ip` VARCHAR(15) DEFAULT NULL COMMENT '虚拟内网IP',
-  `lan_ip` VARCHAR(15) DEFAULT NULL COMMENT '内网IP',
+  `os_type` TINYINT DEFAULT NULL COMMENT '操作系统类型: 1=Windows, 2=Linux, 3=macOS, 4=Android, 5=iOS',
+  `virtual_ip` VARCHAR(15) DEFAULT NULL COMMENT '虚拟内网IP（不随设备注册自动分配，需后续通过 virtual_ip_assigned 消息分配）',
+  `lan_ip` VARCHAR(15) DEFAULT NULL COMMENT '局域网IP（auth 时上报，COALESCE 保护空值不覆盖已有数据）',
   `lan_subnet` VARCHAR(18) DEFAULT NULL COMMENT '内网网段',
-  `public_ip` VARCHAR(15) DEFAULT NULL COMMENT '公网IP',
-  `public_port` INT DEFAULT NULL COMMENT '公网端口',
+  `public_ip` VARCHAR(15) DEFAULT NULL COMMENT '公网IP（COALESCE 保护空值不覆盖已有数据）',
+  `public_port` INT DEFAULT NULL COMMENT '公网端口（COALESCE 保护空值不覆盖已有数据）',
   `nat_type` VARCHAR(32) DEFAULT NULL COMMENT 'NAT类型',
-  `last_heartbeat` DATETIME DEFAULT NULL COMMENT '最后心跳时间',
+  `last_heartbeat` DATETIME DEFAULT NULL COMMENT '最后心跳时间（仅在线时由 DeviceOnline 更新）',
   `client_version` VARCHAR(32) DEFAULT '' COMMENT '客户端版本',
+  `ipv6` VARCHAR(45) DEFAULT NULL COMMENT 'IPv6地址',
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  UNIQUE KEY `uk_device_id` (`device_id`),
+  UNIQUE KEY `uk_device_code` (`device_code`),
+  UNIQUE KEY `uk_device_key` (`device_key`),
   KEY `idx_user` (`user_id`),
   KEY `idx_status` (`status`),
   KEY `idx_heartbeat` (`last_heartbeat`)
@@ -770,7 +824,8 @@ CREATE TABLE `nl_device` (
 -- IP分配表
 CREATE TABLE `nl_ip_alloc` (
   `id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  `device_id` VARCHAR(64) NOT NULL COMMENT '设备ID',
+  `alloc_code` VARCHAR(32) NOT NULL COMMENT 'IP分配记录全局唯一业务Code（格式: IPO_ULID）',
+  `device_id` BIGINT UNSIGNED NOT NULL COMMENT '设备ID',
   `user_id` BIGINT UNSIGNED NOT NULL COMMENT '用户ID',
   `virtual_ip` VARCHAR(15) NOT NULL COMMENT '虚拟内网IP',
   `subnet` VARCHAR(18) NOT NULL COMMENT '所属网段',
@@ -779,6 +834,7 @@ CREATE TABLE `nl_ip_alloc` (
   `released_at` DATETIME DEFAULT NULL COMMENT '释放时间',
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY `uk_alloc_code` (`alloc_code`),
   UNIQUE KEY `uk_virtual_ip` (`virtual_ip`),
   UNIQUE KEY `uk_device_id` (`device_id`),
   KEY `idx_user` (`user_id`),
@@ -798,10 +854,11 @@ CREATE TABLE `nl_server_config` (
 -- 端口转发规则表
 CREATE TABLE `nl_port_forward_rules` (
   `id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  `rule_code` VARCHAR(32) NOT NULL COMMENT '端口转发规则全局唯一业务Code（格式: PFR_ULID）',
   `user_id` BIGINT UNSIGNED NOT NULL COMMENT '所属用户ID',
   `rule_name` VARCHAR(128) NOT NULL DEFAULT '' COMMENT '规则名称',
-  `source_device_id` VARCHAR(64) NOT NULL COMMENT '源设备ID（发起转发的设备）',
-  `target_device_id` VARCHAR(64) NOT NULL COMMENT '目标设备ID（被访问的设备）',
+  `source_device_id` BIGINT UNSIGNED NOT NULL COMMENT '源设备ID（发起转发的设备）',
+  `target_device_id` BIGINT UNSIGNED NOT NULL COMMENT '目标设备ID（被访问的设备）',
   `protocol` VARCHAR(4) NOT NULL DEFAULT 'tcp' COMMENT '协议类型: tcp/udp',
   `local_port` INT UNSIGNED NOT NULL COMMENT '源设备本地监听端口',
   `target_port` INT UNSIGNED NOT NULL COMMENT '目标设备服务端口',
@@ -809,6 +866,7 @@ CREATE TABLE `nl_port_forward_rules` (
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `deleted_at` DATETIME DEFAULT NULL COMMENT '软删除时间',
+  UNIQUE KEY `uk_rule_code` (`rule_code`),
   UNIQUE KEY `uk_source_port` (`source_device_id`, `local_port`, `protocol`, `deleted_at`),
   KEY `idx_user_id` (`user_id`),
   KEY `idx_source_device` (`source_device_id`),

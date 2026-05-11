@@ -33,6 +33,7 @@ func (s *Sync) HandleDeviceList(msg *protocol.Message) {
 			continue
 		}
 		info := &DeviceInfo{
+			DeviceCode: getString(deviceMap, "device_code"),
 			DeviceID:   getString(deviceMap, "device_id"),
 			DeviceName: getString(deviceMap, "device_name"),
 			VirtualIP:  getString(deviceMap, "virtual_ip"),
@@ -55,6 +56,7 @@ func (s *Sync) HandleDeviceOnline(msg *protocol.Message) {
 		return
 	}
 	info := &DeviceInfo{
+		DeviceCode: getString(payload, "device_code"),
 		DeviceID:   getString(payload, "device_id"),
 		DeviceName: getString(payload, "device_name"),
 		VirtualIP:  getString(payload, "virtual_ip"),

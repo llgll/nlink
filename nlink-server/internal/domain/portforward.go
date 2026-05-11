@@ -21,6 +21,9 @@ type PortForwardRule struct {
 	// ID is the primary key of the rule.
 	// ID 是规则的主键。
 	ID int64 `json:"id" db:"id"`
+	// RuleCode is the globally unique business code for the rule (format: PFR_ULID).
+	// RuleCode 是规则的全局唯一业务Code（格式: PFR_ULID）。
+	RuleCode string `json:"rule_code" db:"rule_code"`
 	// UserID is the ID of the user who owns this rule.
 	// UserID 是拥有此规则的用户的ID。
 	UserID int64 `json:"user_id" db:"user_id"`

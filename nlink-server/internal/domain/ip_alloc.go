@@ -16,6 +16,7 @@ const (
 // IPAllocation represents an IP allocation record in the nl_ip_alloc table.
 type IPAllocation struct {
 	ID         int64         `json:"id"`
+	AllocCode  string        `json:"alloc_code"`
 	DeviceID   int64         `json:"device_id"`
 	UserID     int64         `json:"user_id"`
 	VirtualIP  string        `json:"virtual_ip"`

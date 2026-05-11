@@ -24,8 +24,10 @@ type QUICClient struct {
 	token       string
 	deviceKey   string
 	deviceID    string
+	deviceCode  string
 	deviceName  string
 	lanIP       string
+	osType      int
 	virtualIP   string
 	onReconnect func() // 重连成功回调
 
@@ -49,13 +51,14 @@ type QUICClient struct {
 }
 
 // NewQUICClient 创建 QUIC 信令客户端
-func NewQUICClient(serverURL, token, deviceKey, deviceName, lanIP string) *QUICClient {
+func NewQUICClient(serverURL, token, deviceKey, deviceName, lanIP string, osType int) *QUICClient {
 	return &QUICClient{
 		serverURL:            serverURL,
 		token:                token,
 		deviceKey:            deviceKey,
 		deviceName:           deviceName,
 		lanIP:                lanIP,
+		osType:               osType,
 		state:                StateInit,
 		handlers:             make(map[string][]MessageHandler),
 		stopCh:               make(chan struct{}),
@@ -205,6 +208,20 @@ func (c *QUICClient) DeviceID() string {
 	return c.deviceID
 }
 
+// DeviceCode 获取设备业务Code
+func (c *QUICClient) DeviceCode() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.deviceCode
+}
+
+// DeviceName 获取设备名称
+func (c *QUICClient) DeviceName() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.deviceName
+}
+
 // VirtualIP 获取虚拟 IP
 func (c *QUICClient) VirtualIP() string {
 	c.mu.RLock()
@@ -240,10 +257,20 @@ func (c *QUICClient) setState(state ConnState) {
 
 // sendAuth 发送认证请求并等待响应
 func (c *QUICClient) sendAuth() error {
-	payload, _ := json.Marshal(map[string]string{
+	authData := map[string]interface{}{
 		"token":      c.token,
 		"device_key": c.deviceKey,
-	})
+	}
+	if c.deviceName != "" {
+		authData["device_name"] = c.deviceName
+	}
+	if c.lanIP != "" {
+		authData["lan_ip"] = c.lanIP
+	}
+	if c.osType > 0 {
+		authData["os_type"] = c.osType
+	}
+	payload, _ := json.Marshal(authData)
 
 	msg := map[string]interface{}{
 		"type":    "auth",
@@ -277,6 +304,12 @@ func (c *QUICClient) sendAuth() error {
 
 	if deviceID, ok := respPayload["device_id"].(float64); ok && deviceID > 0 {
 		c.deviceID = strconv.FormatInt(int64(deviceID), 10)
+	}
+	if deviceCode, ok := respPayload["device_code"].(string); ok && deviceCode != "" {
+		c.deviceCode = deviceCode
+	}
+	if deviceName, ok := respPayload["device_name"].(string); ok && deviceName != "" {
+		c.deviceName = deviceName
 	}
 	if assignedIP, ok := respPayload["assigned_ip"].(string); ok && assignedIP != "" {
 		c.virtualIP = assignedIP
@@ -355,25 +388,18 @@ func (c *QUICClient) heartbeatLoop() {
 				continue
 			}
 
-			// 发送心跳
+			// 发送心跳（仅需 timestamp + deviceCode）
 			hbPayload, _ := json.Marshal(map[string]interface{}{
-				"timestamp":   time.Now().UnixMilli(),
-				"device_name": c.deviceName,
-				"lan_ip":      c.lanIP,
+				"timestamp": time.Now().UnixMilli(),
 			})
 			c.mu.RLock()
-			deviceID := c.deviceID
+			deviceCode := c.deviceCode
 			c.mu.RUnlock()
 
-			var deviceIDInt int64
-			if deviceID != "" {
-				deviceIDInt, _ = strconv.ParseInt(deviceID, 10, 64)
-			}
-
 			msg := map[string]interface{}{
-				"type":      "heartbeat",
-				"device_id": deviceIDInt,
-				"payload":   json.RawMessage(hbPayload),
+				"type":        "heartbeat",
+				"device_code": deviceCode,
+				"payload":     json.RawMessage(hbPayload),
 			}
 			if err := c.writeServerMessage(msg); err != nil {
 				logger.Errorf("Heartbeat send failed: %v", err)

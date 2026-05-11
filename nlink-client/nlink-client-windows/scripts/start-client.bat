@@ -6,7 +6,7 @@ echo   NLink Client Starting...
 echo   Press Ctrl+C to stop
 echo ========================================
 echo.
-go run ./cmd/main.go start --token 7cfabe0f254c243a3ecbdd897dc2a80a8b2e82e7ab54d64ca99e724e73eeef9e
+go run ./cmd/main.go start --token 059d420ed5b8e2eab7f266c958b8b8dcb4effd15a74ce0f40f2da6f09a3350c0
 echo.
 echo ========================================
 echo   NLink Client Stopped.

@@ -11,6 +11,8 @@ type SignalClient interface {
 	State() ConnState
 	SetDeviceID(deviceID string)
 	DeviceID() string
+	DeviceCode() string
+	DeviceName() string
 	VirtualIP() string
 	OnHeartbeatResp()
 	// SetOnReconnect 设置重连成功后的回调

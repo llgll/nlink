@@ -3,6 +3,7 @@ package device
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"time"
 
@@ -65,26 +66,23 @@ func (lm *LifecycleManager) DeviceOnline(deviceID int64, connID, deviceName, pub
 		if deviceName != "" {
 			state.DeviceName = deviceName
 		}
-		state.PublicAddr = publicAddr
-		state.LocalAddr = localAddr
+		if publicAddr != "" {
+			state.PublicAddr = publicAddr
+		}
+		if localAddr != "" {
+			state.LocalAddr = localAddr
+		}
 		lm.cache.SetDevice(state)
 
-		// Update database heartbeat to mark online and refresh addresses.
-		// 更新数据库心跳以标记上线并刷新地址。
+		// Update database to mark online and refresh addresses.
+		// 更新数据库以标记上线并刷新地址。
 		publicIP := ""
 		publicPort := 0
 		if publicAddr != "" {
 			parts := strings.SplitN(publicAddr, ":", 2)
 			if len(parts) == 2 {
 				publicIP = parts[0]
-				publicPort = 0
-				// Parse port if needed.
-				// 解析端口号。
-				for _, c := range parts[1] {
-					if c >= '0' && c <= '9' {
-						publicPort = publicPort*10 + int(c-'0')
-					}
-				}
+				fmt.Sscanf(parts[1], "%d", &publicPort)
 			}
 		}
 
@@ -127,7 +125,7 @@ func (lm *LifecycleManager) DeviceOffline(deviceID int64) error {
 		device := &domain.Device{
 			ID:        deviceID,
 			UserID:    state.UserID,
-			DeviceID:  state.DeviceKey,
+			DeviceKey: state.DeviceKey,
 			Status:    domain.DeviceStatusOffline,
 			VirtualIP: sql.NullString{String: state.AssignedIP, Valid: state.AssignedIP != ""},
 			LanIP:     sql.NullString{String: state.LocalAddr, Valid: state.LocalAddr != ""},

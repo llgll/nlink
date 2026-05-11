@@ -107,6 +107,7 @@ func (k *Kernel) handleDeviceOnline(msg *protocol.Message) {
 	}
 
 	info := &device.DeviceInfo{
+		DeviceCode: getString(payload, "device_code"), // [新增]
 		DeviceID:   getString(payload, "device_id"),
 		DeviceName: getString(payload, "device_name"),
 		VirtualIP:  getString(payload, "virtual_ip"),
@@ -114,7 +115,7 @@ func (k *Kernel) handleDeviceOnline(msg *protocol.Message) {
 		NATType:    getString(payload, "nat_type"),
 		PublicIP:   getString(payload, "public_ip"),
 		PublicPort: getInt(payload, "public_port"),
-		LanIP:      getString(payload, "lan_ip"),
+		LanIP:      getString(payload, "lan_ip"), // [新增]
 	}
 
 	k.deviceMgr.UpdateDevice(info)
@@ -301,20 +302,20 @@ func (k *Kernel) handlePortForwardSync(msg *protocol.Message) {
 		}
 
 		rule := &portforward.ForwardRule{
-			RuleID:         getString(ruleMap, "rule_id"),
-			SourceDeviceID: getString(ruleMap, "source_device_id"),
-			TargetDeviceID: getString(ruleMap, "target_device_id"),
-			Protocol:       getString(ruleMap, "protocol"),
-			LocalPort:      getInt(ruleMap, "local_port"),
-			TargetPort:     getInt(ruleMap, "target_port"),
-			Enabled:        getString(ruleMap, "status") == "active",
+			RuleCode:         getString(ruleMap, "rule_code"),
+			SourceDeviceCode: getString(ruleMap, "source_device_code"),
+			TargetDeviceCode: getString(ruleMap, "target_device_code"),
+			Protocol:         getString(ruleMap, "protocol"),
+			LocalPort:        getInt(ruleMap, "local_port"),
+			TargetPort:       getInt(ruleMap, "target_port"),
+			Enabled:          getString(ruleMap, "status") == "active",
 		}
 
-		if rule.RuleID != "" {
+		if rule.RuleCode != "" {
 			if rule.Enabled {
 				k.portFwdMgr.AddRule(rule)
 			} else {
-				k.portFwdMgr.RemoveRule(rule.RuleID)
+				k.portFwdMgr.RemoveRule(rule.RuleCode)
 			}
 		}
 	}
@@ -329,27 +330,27 @@ func (k *Kernel) handlePortForwardPunch(msg *protocol.Message) {
 		return
 	}
 
-	sourceID := getString(payload, "source_device_id")
+	sourceCode := getString(payload, "source_device_code")
 	targetPort := getInt(payload, "target_port")
 
-	logger.Infof("Port forward punch from %s (target port: %d)", sourceID, targetPort)
+	logger.Infof("Port forward punch from %s (target port: %d)", sourceCode, targetPort)
 
 	// 获取或创建到对端的隧道
-	tunnel := k.portFwdMux.GetOrCreate(sourceID)
+	tunnel := k.portFwdMux.GetOrCreate(sourceCode)
 	if !tunnel.IsActive() {
 		// 触发 P2P 连接
-		targetDev, ok := k.deviceMgr.GetDevice(sourceID)
+		targetDev, ok := k.deviceMgr.GetDevice(sourceCode)
 		if !ok {
-			logger.Warnf("Unknown device for port forward: %s", sourceID)
+			logger.Warnf("Unknown device for port forward: %s", sourceCode)
 			return
 		}
 
 		// 请求 P2P 打洞
 		p2pReq := protocol.NewMessage(protocol.MsgTypeP2PRequest, k.deviceID, &protocol.P2PRequestPayload{
-			TargetDeviceID: sourceID,
+			TargetDeviceID: sourceCode,
 		})
 		k.client.Send(p2pReq)
-		logger.Infof("Initiating P2P for port forward with %s (%s)", sourceID, targetDev.VirtualIP)
+		logger.Infof("Initiating P2P for port forward with %s (%s)", sourceCode, targetDev.VirtualIP)
 	}
 }
 

@@ -7,12 +7,14 @@ import (
 	"time"
 
 	"github.com/nlink/nlink-server/internal/domain"
+	"github.com/nlink/nlink-server/pkg/codegen"
 )
 
 // UserRepository defines the interface for user data access.
 type UserRepository interface {
 	Create(ctx context.Context, user *domain.User) error
 	GetByID(ctx context.Context, id int64) (*domain.User, error)
+	GetByCode(ctx context.Context, code string) (*domain.User, error)
 	GetByEmail(ctx context.Context, email string) (*domain.User, error)
 	Update(ctx context.Context, user *domain.User) error
 	Delete(ctx context.Context, id int64) error
@@ -29,15 +31,37 @@ func NewUserRepository(db *DB) UserRepository {
 	return &userRepo{db: db}
 }
 
+const userSelectColumns = `id, user_code, email, password_hash, nickname, status, created_at, updated_at`
+
+func (r *userRepo) scanUser(scanner interface {
+	Scan(dest ...interface{}) error
+}, user *domain.User) error {
+	return scanner.Scan(
+		&user.ID,
+		&user.UserCode,
+		&user.Email,
+		&user.PasswordHash,
+		&user.Nickname,
+		&user.Status,
+		&user.CreatedAt,
+		&user.UpdatedAt,
+	)
+}
+
 func (r *userRepo) Create(ctx context.Context, user *domain.User) error {
-	query := `INSERT INTO nl_user (email, password_hash, nickname, status, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)`
+	if user.UserCode == "" {
+		user.UserCode = codegen.Generate(codegen.EntityUser)
+	}
+
+	query := `INSERT INTO nl_user (user_code, email, password_hash, nickname, status, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`
 
 	now := time.Now()
 	user.CreatedAt = now
 	user.UpdatedAt = now
 
 	result, err := r.db.ExecContext(ctx, query,
+		user.UserCode,
 		user.Email,
 		user.PasswordHash,
 		user.Nickname,
@@ -59,19 +83,10 @@ func (r *userRepo) Create(ctx context.Context, user *domain.User) error {
 }
 
 func (r *userRepo) GetByID(ctx context.Context, id int64) (*domain.User, error) {
-	query := `SELECT id, email, password_hash, nickname, status, created_at, updated_at
-		FROM nl_user WHERE id = ?`
+	query := fmt.Sprintf(`SELECT %s FROM nl_user WHERE id = ?`, userSelectColumns)
 
 	user := &domain.User{}
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
-		&user.ID,
-		&user.Email,
-		&user.PasswordHash,
-		&user.Nickname,
-		&user.Status,
-		&user.CreatedAt,
-		&user.UpdatedAt,
-	)
+	err := r.scanUser(r.db.QueryRowContext(ctx, query, id), user)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -82,20 +97,26 @@ func (r *userRepo) GetByID(ctx context.Context, id int64) (*domain.User, error) 
 	return user, nil
 }
 
-func (r *userRepo) GetByEmail(ctx context.Context, email string) (*domain.User, error) {
-	query := `SELECT id, email, password_hash, nickname, status, created_at, updated_at
-		FROM nl_user WHERE email = ?`
+func (r *userRepo) GetByCode(ctx context.Context, code string) (*domain.User, error) {
+	query := fmt.Sprintf(`SELECT %s FROM nl_user WHERE user_code = ?`, userSelectColumns)
 
 	user := &domain.User{}
-	err := r.db.QueryRowContext(ctx, query, email).Scan(
-		&user.ID,
-		&user.Email,
-		&user.PasswordHash,
-		&user.Nickname,
-		&user.Status,
-		&user.CreatedAt,
-		&user.UpdatedAt,
-	)
+	err := r.scanUser(r.db.QueryRowContext(ctx, query, code), user)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get user by code: %w", err)
+	}
+
+	return user, nil
+}
+
+func (r *userRepo) GetByEmail(ctx context.Context, email string) (*domain.User, error) {
+	query := fmt.Sprintf(`SELECT %s FROM nl_user WHERE email = ?`, userSelectColumns)
+
+	user := &domain.User{}
+	err := r.scanUser(r.db.QueryRowContext(ctx, query, email), user)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -155,8 +176,7 @@ func (r *userRepo) Delete(ctx context.Context, id int64) error {
 }
 
 func (r *userRepo) List(ctx context.Context, offset, limit int) ([]*domain.User, error) {
-	query := `SELECT id, email, password_hash, nickname, status, created_at, updated_at
-		FROM nl_user ORDER BY id DESC LIMIT ? OFFSET ?`
+	query := fmt.Sprintf(`SELECT %s FROM nl_user ORDER BY id DESC LIMIT ? OFFSET ?`, userSelectColumns)
 
 	rows, err := r.db.QueryContext(ctx, query, limit, offset)
 	if err != nil {
@@ -167,15 +187,7 @@ func (r *userRepo) List(ctx context.Context, offset, limit int) ([]*domain.User,
 	var users []*domain.User
 	for rows.Next() {
 		user := &domain.User{}
-		if err := rows.Scan(
-			&user.ID,
-			&user.Email,
-			&user.PasswordHash,
-			&user.Nickname,
-			&user.Status,
-			&user.CreatedAt,
-			&user.UpdatedAt,
-		); err != nil {
+		if err := r.scanUser(rows, user); err != nil {
 			return nil, fmt.Errorf("failed to scan user row: %w", err)
 		}
 		users = append(users, user)

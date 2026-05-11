@@ -5,39 +5,30 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/nlink/nlink-server/internal/domain"
 	"github.com/nlink/nlink-server/internal/service/device"
-	"github.com/nlink/nlink-server/internal/service/user"
+	"github.com/nlink/nlink-server/middleware"
 	"github.com/nlink/nlink-server/pkg/utils"
 	"go.uber.org/zap"
 )
 
-// DeviceHandler provides HTTP endpoints for device management.
+// DeviceHandler 提供设备管理的 HTTP 接口。
 type DeviceHandler struct {
 	deviceMgr device.Manager
-	auth      user.AuthService
 	logger    *zap.Logger
 }
 
-// NewDeviceHandler creates a new DeviceHandler.
-func NewDeviceHandler(deviceMgr device.Manager, auth user.AuthService, logger *zap.Logger) *DeviceHandler {
+// NewDeviceHandler 创建一个新的 DeviceHandler。
+func NewDeviceHandler(deviceMgr device.Manager, logger *zap.Logger) *DeviceHandler {
 	return &DeviceHandler{
 		deviceMgr: deviceMgr,
-		auth:      auth,
 		logger:    logger.Named("device-handler"),
 	}
 }
 
-// RegisterRoutes registers device-related HTTP routes on the given mux.
-func (h *DeviceHandler) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/api/devices", h.handleDevices)
-	mux.HandleFunc("/api/devices/", h.handleDeviceByID)
-}
-
-// --- Request/Response structs ---
+// --- 请求/响应结构体 ---
 
 type DeviceRegisterRequest struct {
 	DeviceName    string `json:"device_name"`
@@ -55,8 +46,8 @@ type DeviceUpdateRequest struct {
 }
 
 type DeviceResponse struct {
-	ID            int64  `json:"id"`
-	DeviceID      string `json:"device_id"`
+	DeviceCode    string `json:"device_code"`
+	DeviceKey     string `json:"device_key,omitempty"`
 	DeviceName    string `json:"device_name"`
 	VirtualIP     string `json:"virtual_ip,omitempty"`
 	LanIP         string `json:"lan_ip,omitempty"`
@@ -83,8 +74,8 @@ func deviceStatusToString(status domain.DeviceStatus) string {
 
 func deviceToResponse(d *domain.Device) DeviceResponse {
 	resp := DeviceResponse{
-		ID:         d.ID,
-		DeviceID:   d.DeviceID,
+		DeviceCode: d.DeviceCode,
+		DeviceKey:  d.DeviceKey,
 		DeviceName: d.DeviceName,
 		Status:     deviceStatusToString(d.Status),
 		CreatedAt:  d.CreatedAt.Format("2006-01-02T15:04:05Z"),
@@ -116,59 +107,9 @@ func deviceToResponse(d *domain.Device) DeviceResponse {
 	return resp
 }
 
-// --- Handlers ---
+// --- 处理函数 ---
 
-// handleDevices handles GET (list) and POST (register).
-func (h *DeviceHandler) handleDevices(w http.ResponseWriter, r *http.Request) {
-	userID, err := h.authenticate(r)
-	if err != nil {
-		utils.RespFail(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-
-	switch r.Method {
-	case http.MethodGet:
-		h.listDevices(w, r, userID)
-	case http.MethodPost:
-		h.registerDevice(w, r, userID)
-	default:
-		utils.RespFail(w, http.StatusMethodNotAllowed, "method not allowed")
-	}
-}
-
-// handleDeviceByID handles GET, PUT, DELETE for a specific device.
-func (h *DeviceHandler) handleDeviceByID(w http.ResponseWriter, r *http.Request) {
-	userID, err := h.authenticate(r)
-	if err != nil {
-		utils.RespFail(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-
-	// Extract device ID from URL path.
-	idStr := strings.TrimPrefix(r.URL.Path, "/api/devices/")
-	if idStr == "" {
-		utils.RespFail(w, http.StatusBadRequest, "missing device ID")
-		return
-	}
-	deviceID, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil {
-		utils.RespFail(w, http.StatusBadRequest, "invalid device ID")
-		return
-	}
-
-	switch r.Method {
-	case http.MethodGet:
-		h.getDevice(w, r, userID, deviceID)
-	case http.MethodPut:
-		h.updateDevice(w, r, userID, deviceID)
-	case http.MethodDelete:
-		h.deleteDevice(w, r, userID, deviceID)
-	default:
-		utils.RespFail(w, http.StatusMethodNotAllowed, "method not allowed")
-	}
-}
-
-// listDevices godoc
+// ListDevices 返回当前用户的所有设备。
 // @Summary      获取设备列表
 // @Description  获取当前用户的所有设备
 // @Tags         device
@@ -180,7 +121,13 @@ func (h *DeviceHandler) handleDeviceByID(w http.ResponseWriter, r *http.Request)
 // @Failure      500            {string}  string  "internal error"
 // @Router       /api/devices [get]
 // @Security     BearerAuth
-func (h *DeviceHandler) listDevices(w http.ResponseWriter, r *http.Request, userID int64) {
+func (h *DeviceHandler) ListDevices(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		utils.RespFail(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	devices, err := h.deviceMgr.GetUserDevices(r.Context(), userID)
 	if err != nil {
 		h.logger.Error("list devices failed", zap.Error(err))
@@ -199,7 +146,7 @@ func (h *DeviceHandler) listDevices(w http.ResponseWriter, r *http.Request, user
 	})
 }
 
-// registerDevice godoc
+// RegisterDevice 为当前用户注册一个新设备。
 // @Summary      注册设备
 // @Description  为当前用户注册一个新设备
 // @Tags         device
@@ -213,7 +160,13 @@ func (h *DeviceHandler) listDevices(w http.ResponseWriter, r *http.Request, user
 // @Failure      500            {string}  string  "internal error"
 // @Router       /api/devices [post]
 // @Security     BearerAuth
-func (h *DeviceHandler) registerDevice(w http.ResponseWriter, r *http.Request, userID int64) {
+func (h *DeviceHandler) RegisterDevice(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		utils.RespFail(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	var req DeviceRegisterRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		utils.RespFail(w, http.StatusBadRequest, "invalid request body")
@@ -260,22 +213,34 @@ func (h *DeviceHandler) registerDevice(w http.ResponseWriter, r *http.Request, u
 	})
 }
 
-// getDevice godoc
+// GetDevice 根据设备 Code 返回设备详情。
 // @Summary      获取设备详情
-// @Description  根据设备ID获取设备详细信息
+// @Description  根据设备Code获取设备详细信息
 // @Tags         device
 // @Accept       json
 // @Produce      json
 // @Param        Authorization  header    string  true  "Bearer token"
-// @Param        id             path      int     true  "设备 ID"
+// @Param        code           path      string  true  "设备 Code"
 // @Success      200            {object}  utils.R
 // @Failure      401            {string}  string  "unauthorized"
 // @Failure      403            {string}  string  "forbidden"
 // @Failure      404            {string}  string  "device not found"
-// @Router       /api/devices/{id} [get]
+// @Router       /api/devices/{code} [get]
 // @Security     BearerAuth
-func (h *DeviceHandler) getDevice(w http.ResponseWriter, r *http.Request, userID, deviceID int64) {
-	dev, err := h.deviceMgr.GetDevice(r.Context(), deviceID)
+func (h *DeviceHandler) GetDevice(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		utils.RespFail(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	deviceCode := r.PathValue("code")
+	if deviceCode == "" {
+		utils.RespFail(w, http.StatusBadRequest, "missing device code")
+		return
+	}
+
+	dev, err := h.deviceMgr.GetDeviceByCode(r.Context(), deviceCode)
 	if err != nil {
 		utils.RespFail(w, http.StatusNotFound, "device not found")
 		return
@@ -291,24 +256,36 @@ func (h *DeviceHandler) getDevice(w http.ResponseWriter, r *http.Request, userID
 	})
 }
 
-// updateDevice godoc
+// UpdateDevice 根据设备 Code 更新设备信息。
 // @Summary      更新设备信息
-// @Description  根据设备ID更新设备信息
+// @Description  根据设备Code更新设备信息
 // @Tags         device
 // @Accept       json
 // @Produce      json
 // @Param        Authorization  header    string               true  "Bearer token"
-// @Param        id             path      int                  true  "设备 ID"
+// @Param        code           path      string               true  "设备 Code"
 // @Param        body           body      DeviceUpdateRequest  true  "更新信息"
 // @Success      200            {object}  utils.R
 // @Failure      400            {string}  string  "invalid request"
 // @Failure      401            {string}  string  "unauthorized"
 // @Failure      403            {string}  string  "forbidden"
 // @Failure      404            {string}  string  "device not found"
-// @Router       /api/devices/{id} [put]
+// @Router       /api/devices/{code} [put]
 // @Security     BearerAuth
-func (h *DeviceHandler) updateDevice(w http.ResponseWriter, r *http.Request, userID, deviceID int64) {
-	dev, err := h.deviceMgr.GetDevice(r.Context(), deviceID)
+func (h *DeviceHandler) UpdateDevice(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		utils.RespFail(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	deviceCode := r.PathValue("code")
+	if deviceCode == "" {
+		utils.RespFail(w, http.StatusBadRequest, "missing device code")
+		return
+	}
+
+	dev, err := h.deviceMgr.GetDeviceByCode(r.Context(), deviceCode)
 	if err != nil {
 		utils.RespFail(w, http.StatusNotFound, "device not found")
 		return
@@ -349,23 +326,35 @@ func (h *DeviceHandler) updateDevice(w http.ResponseWriter, r *http.Request, use
 	})
 }
 
-// deleteDevice godoc
+// DeleteDevice 根据设备 Code 删除设备。
 // @Summary      删除设备
-// @Description  根据设备ID删除一个设备
+// @Description  根据设备Code删除一个设备
 // @Tags         device
 // @Accept       json
 // @Produce      json
 // @Param        Authorization  header    string  true  "Bearer token"
-// @Param        id             path      int     true  "设备 ID"
+// @Param        code           path      string  true  "设备 Code"
 // @Success      200            {object}  utils.R
 // @Failure      401            {string}  string  "unauthorized"
 // @Failure      403            {string}  string  "forbidden"
 // @Failure      404            {string}  string  "device not found"
 // @Failure      500            {string}  string  "delete failed"
-// @Router       /api/devices/{id} [delete]
+// @Router       /api/devices/{code} [delete]
 // @Security     BearerAuth
-func (h *DeviceHandler) deleteDevice(w http.ResponseWriter, r *http.Request, userID, deviceID int64) {
-	dev, err := h.deviceMgr.GetDevice(r.Context(), deviceID)
+func (h *DeviceHandler) DeleteDevice(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		utils.RespFail(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	deviceCode := r.PathValue("code")
+	if deviceCode == "" {
+		utils.RespFail(w, http.StatusBadRequest, "missing device code")
+		return
+	}
+
+	dev, err := h.deviceMgr.GetDeviceByCode(r.Context(), deviceCode)
 	if err != nil {
 		utils.RespFail(w, http.StatusNotFound, "device not found")
 		return
@@ -376,20 +365,12 @@ func (h *DeviceHandler) deleteDevice(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 
-	if err := h.deviceMgr.DeleteDevice(r.Context(), deviceID); err != nil {
+	if err := h.deviceMgr.DeleteDevice(r.Context(), dev.ID); err != nil {
 		h.logger.Error("delete device failed", zap.Error(err))
 		utils.RespFail(w, http.StatusInternalServerError, "delete failed")
 		return
 	}
 
-	h.logger.Info("device deleted", zap.Int64("userID", userID), zap.Int64("deviceID", deviceID))
+	h.logger.Info("device deleted", zap.Int64("userID", userID), zap.String("deviceCode", deviceCode))
 	utils.RespOK(w, map[string]bool{"deleted": true})
-}
-
-func (h *DeviceHandler) authenticate(r *http.Request) (int64, error) {
-	token := utils.ExtractToken(r)
-	if token == "" {
-		return 0, http.ErrAbortHandler
-	}
-	return h.auth.ValidateToken(token)
 }
