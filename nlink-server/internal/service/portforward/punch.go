@@ -11,7 +11,7 @@ import (
 // BatchPuncher manages batch hole-punch operations for multiple rules.
 type BatchPuncher struct {
 	config    config.BatchPunchConfig
-	punchFunc func(sourceDeviceID, targetDeviceID int64) error
+	punchFunc func(localDeviceID, targetDeviceID int64) error
 	logger    *zap.Logger
 
 	mu     sync.Mutex
@@ -22,7 +22,7 @@ type BatchPuncher struct {
 
 // PunchTask represents a single punch operation.
 type PunchTask struct {
-	SourceDeviceID int64
+	LocalDeviceID  int64
 	TargetDeviceID int64
 	RetryCount     int
 	LastAttempt    time.Time
@@ -71,22 +71,22 @@ func (bp *BatchPuncher) worker(id int) {
 
 // executePunch performs a punch with retries.
 func (bp *BatchPuncher) executePunch(task *PunchTask) {
-	key := tunnelKey(task.SourceDeviceID, task.TargetDeviceID)
+	key := tunnelKey(task.LocalDeviceID, task.TargetDeviceID)
 
 	for attempt := 0; attempt <= bp.config.PunchRetry; attempt++ {
 		task.RetryCount = attempt
 		task.LastAttempt = time.Now()
 
 		bp.logger.Info("attempting punch",
-			zap.Int64("source", task.SourceDeviceID),
+			zap.Int64("local", task.LocalDeviceID),
 			zap.Int64("target", task.TargetDeviceID),
 			zap.Int("attempt", attempt+1),
 		)
 
-		err := bp.punchFunc(task.SourceDeviceID, task.TargetDeviceID)
+		err := bp.punchFunc(task.LocalDeviceID, task.TargetDeviceID)
 		if err == nil {
 			bp.logger.Info("punch successful",
-				zap.Int64("source", task.SourceDeviceID),
+				zap.Int64("local", task.LocalDeviceID),
 				zap.Int64("target", task.TargetDeviceID),
 			)
 			bp.removeActive(key)
@@ -94,7 +94,7 @@ func (bp *BatchPuncher) executePunch(task *PunchTask) {
 		}
 
 		bp.logger.Warn("punch failed",
-			zap.Int64("source", task.SourceDeviceID),
+			zap.Int64("local", task.LocalDeviceID),
 			zap.Int64("target", task.TargetDeviceID),
 			zap.Int("attempt", attempt+1),
 			zap.Error(err),
@@ -106,15 +106,15 @@ func (bp *BatchPuncher) executePunch(task *PunchTask) {
 	}
 
 	bp.logger.Error("punch failed after all retries",
-		zap.Int64("source", task.SourceDeviceID),
+		zap.Int64("local", task.LocalDeviceID),
 		zap.Int64("target", task.TargetDeviceID),
 	)
 	bp.removeActive(key)
 }
 
 // Submit adds a punch task to the queue.
-func (bp *BatchPuncher) Submit(sourceDeviceID, targetDeviceID int64) {
-	key := tunnelKey(sourceDeviceID, targetDeviceID)
+func (bp *BatchPuncher) Submit(localDeviceID, targetDeviceID int64) {
+	key := tunnelKey(localDeviceID, targetDeviceID)
 
 	bp.mu.Lock()
 	if _, exists := bp.active[key]; exists {
@@ -122,7 +122,7 @@ func (bp *BatchPuncher) Submit(sourceDeviceID, targetDeviceID int64) {
 		return // already in progress
 	}
 	task := &PunchTask{
-		SourceDeviceID: sourceDeviceID,
+		LocalDeviceID:  localDeviceID,
 		TargetDeviceID: targetDeviceID,
 	}
 	bp.active[key] = task
@@ -131,7 +131,7 @@ func (bp *BatchPuncher) Submit(sourceDeviceID, targetDeviceID int64) {
 	select {
 	case bp.queue <- task:
 		bp.logger.Debug("punch task queued",
-			zap.Int64("source", sourceDeviceID),
+			zap.Int64("local", localDeviceID),
 			zap.Int64("target", targetDeviceID),
 		)
 	default:

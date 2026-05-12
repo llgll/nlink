@@ -28,7 +28,8 @@ type ClientConfig struct {
 
 // ServerConfig 服务端配置
 type ServerConfig struct {
-	SignalURL            string `yaml:"signal_url"`
+	QuicURL              string `yaml:"quic_url"`
+	HttpURL              string `yaml:"http_url"`
 	ReconnectInterval    int    `yaml:"reconnect_interval"`
 	MaxReconnectInterval int    `yaml:"max_reconnect_interval"`
 }
@@ -74,7 +75,8 @@ func DefaultConfig() *Config {
 			AutoStart:   true,
 		},
 		Server: ServerConfig{
-			SignalURL:            "wss://signal.nlink.com:8080",
+			QuicURL:              "quic://v-nlink.com:8080",
+			HttpURL:              "http://v-nlink.com:8082",
 			ReconnectInterval:    1,
 			MaxReconnectInterval: 30,
 		},
@@ -134,11 +136,11 @@ func Load() (*Config, error) {
 			globalConfig = cfg
 			return cfg, nil
 		}
-		return nil, fmt.Errorf("read config failed: %w", err)
+		return nil, fmt.Errorf("读取配置失败: %w", err)
 	}
 
 	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("parse config failed: %w", err)
+		return nil, fmt.Errorf("解析配置失败: %w", err)
 	}
 
 	globalConfig = cfg
@@ -151,17 +153,17 @@ func Save() error {
 	defer mu.Unlock()
 
 	if globalConfig == nil {
-		return fmt.Errorf("config not loaded")
+		return fmt.Errorf("配置未加载")
 	}
 
 	dir := filepath.Dir(configPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("create config dir failed: %w", err)
+		return fmt.Errorf("创建配置目录失败: %w", err)
 	}
 
 	data, err := yaml.Marshal(globalConfig)
 	if err != nil {
-		return fmt.Errorf("marshal config failed: %w", err)
+		return fmt.Errorf("序列化配置失败: %w", err)
 	}
 
 	return os.WriteFile(configPath, data, 0644)
@@ -188,10 +190,25 @@ func SetToken(token string) error {
 	return Save()
 }
 
-// SetServerURL 设置服务端地址
+// SetServerURL 设置服务端地址（兼容旧接口，设置 QuicURL）
 func SetServerURL(url string) error {
+	return SetQuicURL(url)
+}
+
+// SetQuicURL 设置 QUIC 信令地址
+func SetQuicURL(url string) error {
 	cfg := Get()
-	cfg.Server.SignalURL = url
+	cfg.Server.QuicURL = url
+	mu.Lock()
+	globalConfig = cfg
+	mu.Unlock()
+	return Save()
+}
+
+// SetHttpURL 设置 HTTP API 地址
+func SetHttpURL(url string) error {
+	cfg := Get()
+	cfg.Server.HttpURL = url
 	mu.Lock()
 	globalConfig = cfg
 	mu.Unlock()

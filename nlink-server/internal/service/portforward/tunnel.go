@@ -42,7 +42,7 @@ func NewTunnel(rule *domain.PortForwardRule, cfg config.TunnelConfig, logger *za
 		config: cfg,
 		logger: logger.Named("tunnel").With(
 			zap.Int64("ruleID", rule.ID),
-			zap.Int64("source", rule.SourceDeviceID),
+			zap.Int64("source", rule.LocalDeviceID),
 			zap.Int64("target", rule.TargetDeviceID),
 		),
 		state:  TunnelStateInit,

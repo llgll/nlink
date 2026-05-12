@@ -56,7 +56,7 @@ func (c *WSClient) Connect() error {
 
 	u, err := url.Parse(c.serverURL)
 	if err != nil {
-		return fmt.Errorf("invalid server URL: %w", err)
+		return fmt.Errorf("无效的服务器地址: %w", err)
 	}
 
 	q := u.Query()
@@ -66,7 +66,7 @@ func (c *WSClient) Connect() error {
 	conn, _, err := websocket.DefaultDialer.Dial(u.String(), nil)
 	if err != nil {
 		c.setState(StateDisconnected)
-		return fmt.Errorf("connect failed: %w", err)
+		return fmt.Errorf("连接失败: %w", err)
 	}
 
 	c.conn = conn
@@ -82,7 +82,7 @@ func (c *WSClient) Connect() error {
 	// 启动重连管理
 	c.reconnectMgr = NewReconnectMgr(c)
 
-	logger.Infof("WebSocket connected to %s", c.serverURL)
+	logger.Infof("已连接到 WebSocket 服务器 %s", c.serverURL)
 	return nil
 }
 
@@ -91,7 +91,7 @@ func (c *WSClient) Send(msg *protocol.Message) error {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.conn == nil {
-		return fmt.Errorf("not connected")
+		return fmt.Errorf("未连接")
 	}
 	data, err := protocol.Encode(msg)
 	if err != nil {
@@ -141,7 +141,7 @@ func (c *WSClient) setState(state ConnState) {
 	c.state = state
 	c.mu.Unlock()
 	if old != state {
-		logger.Infof("Connection state: %s -> %s", old, state)
+		logger.Infof("连接状态: %s -> %s", old, state)
 	}
 }
 
@@ -155,7 +155,7 @@ func (c *WSClient) readLoop() {
 
 		_, data, err := c.conn.ReadMessage()
 		if err != nil {
-			logger.Errorf("WebSocket read error: %v", err)
+			logger.Errorf("WebSocket 读取错误: %v", err)
 			c.setState(StateDisconnected)
 			// 触发重连
 			if c.reconnectMgr != nil {
@@ -166,7 +166,7 @@ func (c *WSClient) readLoop() {
 
 		msg, err := protocol.Decode(data)
 		if err != nil {
-			logger.Errorf("Decode message error: %v", err)
+			logger.Errorf("解码消息错误: %v", err)
 			continue
 		}
 

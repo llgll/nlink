@@ -914,22 +914,27 @@ const docTemplate = `{
                     "description": "ID is the primary key of the rule.\nID 是规则的主键。",
                     "type": "integer"
                 },
+                "local_device_id": {
+                    "description": "LocalDeviceID is the ID of the local device that listens for incoming connections.\nLocalDeviceID 是本地设备的ID，负责监听入站连接。",
+                    "type": "integer"
+                },
                 "local_port": {
-                    "description": "LocalPort is the port on the source device to listen on.\nLocalPort 是源设备上监听的端口。",
+                    "description": "LocalPort is the port on the local device to listen on.\nLocalPort 是本地设备上监听的端口。",
                     "type": "integer"
                 },
                 "protocol": {
                     "description": "Protocol is the network protocol used (e.g., \"tcp\", \"udp\").\nProtocol 是使用的网络协议（例如 \"tcp\"、\"udp\"）。",
                     "type": "string"
                 },
+                "rule_code": {
+                    "description": "RuleCode is the globally unique business code for the rule (format: PFR_ULID).\nRuleCode 是规则的全局唯一业务Code（格式: PFR_ULID）。",
+                    "type": "string"
+                },
                 "rule_name": {
                     "description": "RuleName is a human-readable name for the rule.\nRuleName 是规则的可读名称。",
                     "type": "string"
                 },
-                "source_device_id": {
-                    "description": "SourceDeviceID is the ID of the device that initiates the connection.\nSourceDeviceID 是发起连接的设备ID。",
-                    "type": "integer"
-                },
+
                 "status": {
                     "description": "Status indicates whether the rule is enabled or disabled.\nStatus 表示规则是否启用或禁用。",
                     "allOf": [

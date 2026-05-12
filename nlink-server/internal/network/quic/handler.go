@@ -3,6 +3,9 @@ package quic
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"net"
+	"strconv"
 
 	"github.com/nlink/nlink-server/config"
 	"github.com/nlink/nlink-server/internal/cache"
@@ -15,16 +18,25 @@ import (
 	"go.uber.org/zap"
 )
 
+// Broadcaster is the interface for broadcasting messages to devices.
+type Broadcaster interface {
+	BroadcastToOthers(userID int64, excludeDeviceID int64, msgType protocol.MessageType, payload interface{}) error
+	BroadcastToUserDevices(userID int64, deviceIDs []int64, msgType protocol.MessageType, payload interface{}) error
+	SendToDevice(deviceID int64, data []byte) error
+	GetConnectionByDeviceID(deviceID int64) (*Connection, bool)
+}
+
 // Handler routes incoming messages to appropriate business logic handlers.
 type Handler struct {
-	cache     *cache.Cache
-	auth      user.AuthService
-	deviceMgr device.Manager
-	signaler  *p2p.Signaler
-	pfManager portforward.Manager
-	codec     *MessageCodec
-	config    config.Config
-	logger    *zap.Logger
+	cache       *cache.Cache
+	auth        user.AuthService
+	deviceMgr   device.Manager
+	signaler    *p2p.Signaler
+	pfManager   portforward.Manager
+	codec       *MessageCodec
+	config      config.Config
+	broadcaster Broadcaster
+	logger      *zap.Logger
 }
 
 // NewHandler creates a new message Handler.
@@ -47,6 +59,11 @@ func NewHandler(
 		config:    cfg,
 		logger:    logger.Named("handler"),
 	}
+}
+
+// SetBroadcaster sets the broadcaster for the handler.
+func (h *Handler) SetBroadcaster(b Broadcaster) {
+	h.broadcaster = b
 }
 
 // HandleSignaling processes the bidirectional signaling stream for a connection.
@@ -75,7 +92,7 @@ func (h *Handler) HandleSignaling(conn *Connection, stream quic.Stream) {
 
 // dispatch routes a message to the appropriate handler based on its type.
 func (h *Handler) dispatch(conn *Connection, msg *protocol.Message) *protocol.Message {
-	h.logger.Info("dispatch message",
+	h.logger.Info("quic-message",
 		zap.String("type", string(msg.Type)),
 		zap.Int64("deviceID", msg.DeviceID),
 		zap.String("deviceCode", msg.DeviceCode),
@@ -228,6 +245,10 @@ func (h *Handler) handleHeartbeat(conn *Connection, msg *protocol.Message) *prot
 	// 使用 deviceCode 更新心跳
 	h.cache.UpdateHeartbeatByCode(msg.DeviceCode)
 
+	h.logger.Debug("heartbeat received",
+		zap.String("deviceCode", msg.DeviceCode),
+	)
+
 	resp, _ := protocol.MarshalPayload(&protocol.HeartbeatPayload{
 		Timestamp: payload.Timestamp,
 	})
@@ -250,17 +271,60 @@ func (h *Handler) handlePunchRequest(conn *Connection, msg *protocol.Message) *p
 		zap.Int64("target", payload.TargetDeviceID),
 	)
 
-	// TODO: Forward punch offer to target device.
-	// Create offer payload with source device's address info.
+	// 验证目标设备在线
+	targetState, ok := h.cache.GetDevice(payload.TargetDeviceID)
+	if !ok || !targetState.Online {
+		return h.errorResponse(msg.RequestID, 404, "target device is offline")
+	}
+
+	// 验证双方属于同一用户
+	sourceState, ok := h.cache.GetDevice(msg.DeviceID)
+	if !ok {
+		return h.errorResponse(msg.RequestID, 404, "source device not found")
+	}
+	if sourceState.UserID != targetState.UserID {
+		return h.errorResponse(msg.RequestID, 403, "devices belong to different users")
+	}
+
+	// 获取源设备的公网地址
+	sourceConn, ok := h.broadcaster.GetConnectionByDeviceID(msg.DeviceID)
+	if !ok {
+		return h.errorResponse(msg.RequestID, 404, "source connection not found")
+	}
+
+	// 构建 PunchOffer 发送给目标设备
 	offer := &protocol.PunchOfferPayload{
-		SourceDeviceID: msg.DeviceID,
+		LocalDeviceID:  msg.DeviceID,
 		TargetDeviceID: payload.TargetDeviceID,
+		PublicIP:       extractIP(sourceConn.RemoteAddr()),
+		PublicPort:     extractPort(sourceConn.RemoteAddr()),
+		LocalIP:        sourceState.LocalAddr,
+		LocalPort:      payload.SourceLocalPort,
 		NATType:        payload.SourceNATType,
 	}
 
-	_ = offer // TODO: Send to target device via signaling.
+	// 发送给目标设备
+	offerData, _ := protocol.MarshalPayload(offer)
+	offerMsg := &protocol.Message{
+		Type:    protocol.MsgTypePunchOffer,
+		Payload: offerData,
+	}
+	offerBytes, err := protocol.MarshalMessage(offerMsg)
+	if err != nil {
+		return h.errorResponse(msg.RequestID, 500, "marshal offer failed")
+	}
 
-	return nil
+	if err := h.broadcaster.SendToDevice(payload.TargetDeviceID, offerBytes); err != nil {
+		h.logger.Error("send punch offer to target failed", zap.Error(err))
+		return h.errorResponse(msg.RequestID, 500, "send to target failed")
+	}
+
+	h.logger.Info("punch offer sent to target",
+		zap.Int64("source", msg.DeviceID),
+		zap.Int64("target", payload.TargetDeviceID),
+	)
+
+	return nil // 不返回响应，异步处理
 }
 
 // handlePunchOffer processes punch offer messages.
@@ -271,11 +335,29 @@ func (h *Handler) handlePunchOffer(conn *Connection, msg *protocol.Message) *pro
 	}
 
 	h.logger.Info("punch offer received",
-		zap.Int64("from", payload.SourceDeviceID),
+		zap.Int64("from", payload.LocalDeviceID),
 		zap.Int64("to", payload.TargetDeviceID),
 	)
 
-	// TODO: Forward offer to target device or start hole punch.
+	// PunchOffer 是目标设备发回的 NAT 信息，转发给源设备作为 punch_result
+	result := &protocol.PunchResultPayload{
+		Success:    true,
+		RemoteAddr: fmt.Sprintf("%s:%d", payload.PublicIP, payload.PublicPort),
+	}
+
+	resultData, _ := protocol.MarshalPayload(result)
+	resultMsg := &protocol.Message{
+		Type:    protocol.MsgTypePunchResult,
+		Payload: resultData,
+	}
+	resultBytes, err := protocol.MarshalMessage(resultMsg)
+	if err != nil {
+		return h.errorResponse(msg.RequestID, 500, "marshal result failed")
+	}
+
+	if err := h.broadcaster.SendToDevice(payload.LocalDeviceID, resultBytes); err != nil {
+		h.logger.Error("send punch result to source failed", zap.Error(err))
+	}
 
 	return nil
 }
@@ -288,11 +370,30 @@ func (h *Handler) handlePunchAnswer(conn *Connection, msg *protocol.Message) *pr
 	}
 
 	h.logger.Info("punch answer received",
-		zap.Int64("from", payload.SourceDeviceID),
+		zap.Int64("from", payload.LocalDeviceID),
 		zap.Int64("to", payload.TargetDeviceID),
 	)
 
-	// TODO: Forward answer to source device and complete punch.
+	// PunchAnswer 包含目标设备的 NAT 信息，转发给源设备
+	// 源设备收到后开始打洞
+	result := &protocol.PunchResultPayload{
+		Success:    true,
+		RemoteAddr: fmt.Sprintf("%s:%d", payload.PublicIP, payload.PublicPort),
+	}
+
+	resultData, _ := protocol.MarshalPayload(result)
+	resultMsg := &protocol.Message{
+		Type:    protocol.MsgTypePunchResult,
+		Payload: resultData,
+	}
+	resultBytes, err := protocol.MarshalMessage(resultMsg)
+	if err != nil {
+		return h.errorResponse(msg.RequestID, 500, "marshal result failed")
+	}
+
+	if err := h.broadcaster.SendToDevice(payload.TargetDeviceID, resultBytes); err != nil {
+		h.logger.Error("send punch result to source failed", zap.Error(err))
+	}
 
 	return nil
 }
@@ -335,6 +436,25 @@ func (h *Handler) HandleData(conn *Connection, stream quic.Stream) {
 
 	// TODO: Read OPEN frame to determine target address.
 	// Route data to appropriate port forward listener.
+}
+
+// extractIP extracts the IP address from a host:port address string.
+func extractIP(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	return host
+}
+
+// extractPort extracts the port number from a host:port address string.
+func extractPort(addr string) int {
+	_, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0
+	}
+	port, _ := strconv.Atoi(portStr)
+	return port
 }
 
 // errorResponse creates an error response message.

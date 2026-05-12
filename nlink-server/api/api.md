@@ -409,7 +409,7 @@ Authorization: Bearer <token>
     "id": 1,
     "user_id": 1,
     "rule_name": "SSH 到办公室电脑",
-    "source_device_id": 1,
+    "local_device_id": 1,
     "target_device_id": 2,
     "protocol": "tcp",
     "local_port": 2222,
@@ -442,7 +442,7 @@ Authorization: Bearer <token>
 ```json
 {
   "rule_name": "SSH 到办公室电脑",
-  "source_device_id": 1,
+  "local_device_id": 1,
   "target_device_id": 2,
   "protocol": "tcp",
   "local_port": 2222,
@@ -454,10 +454,10 @@ Authorization: Bearer <token>
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | rule_name | string | 否 | 规则名称 |
-| source_device_id | int64 | 是 | 源设备 ID（发起连接的设备） |
+| local_device_id | int64 | 是 | 本地设备 ID（监听入站连接的设备） |
 | target_device_id | int64 | 是 | 目标设备 ID（接收流量的设备） |
 | protocol | string | 是 | 协议类型：`tcp` 或 `udp` |
-| local_port | int | 是 | 源设备监听端口 |
+| local_port | int | 是 | 本地设备监听端口 |
 | target_port | int | 是 | 目标设备转发端口 |
 | status | int | 否 | 0=禁用, 1=启用 |
 
@@ -468,7 +468,7 @@ Authorization: Bearer <token>
   "id": 1,
   "user_id": 1,
   "rule_name": "SSH 到办公室电脑",
-  "source_device_id": 1,
+  "local_device_id": 1,
   "target_device_id": 2,
   "protocol": "tcp",
   "local_port": 2222,
@@ -476,6 +476,7 @@ Authorization: Bearer <token>
   "status": 1,
   "created_at": "2025-01-15T10:30:00Z",
   "updated_at": "2025-01-15T10:30:00Z"
+}
 }
 ```
 
@@ -501,7 +502,7 @@ Authorization: Bearer <token>
   "id": 1,
   "user_id": 1,
   "rule_name": "SSH 到办公室电脑",
-  "source_device_id": 1,
+  "local_device_id": 1,
   "target_device_id": 2,
   "protocol": "tcp",
   "local_port": 2222,
@@ -539,7 +540,7 @@ Authorization: Bearer <token>
 ```json
 {
   "rule_name": "更新后的规则名称",
-  "source_device_id": 1,
+  "local_device_id": 1,
   "target_device_id": 2,
   "protocol": "tcp",
   "local_port": 3333,
@@ -613,7 +614,7 @@ curl -X POST http://localhost:8082/api/rules \
   -H "Authorization: Bearer <your_token>" \
   -d '{
     "rule_name":"SSH 转发",
-    "source_device_id":1,
+    "local_device_id":1,
     "target_device_id":2,
     "protocol":"tcp",
     "local_port":2222,

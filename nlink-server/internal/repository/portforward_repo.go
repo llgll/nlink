@@ -16,7 +16,7 @@ type PortForwardRepository interface {
 	GetByID(ctx context.Context, id int64) (*domain.PortForwardRule, error)
 	GetByCode(ctx context.Context, code string) (*domain.PortForwardRule, error)
 	GetByUserID(ctx context.Context, userID int64) ([]*domain.PortForwardRule, error)
-	GetBySourceDeviceID(ctx context.Context, sourceDeviceID int64) ([]*domain.PortForwardRule, error)
+	GetByLocalDeviceID(ctx context.Context, localDeviceID int64) ([]*domain.PortForwardRule, error)
 	GetByTargetDeviceID(ctx context.Context, targetDeviceID int64) ([]*domain.PortForwardRule, error)
 	Update(ctx context.Context, rule *domain.PortForwardRule) error
 	Delete(ctx context.Context, id int64) error
@@ -33,7 +33,7 @@ func NewPortForwardRepository(db *DB) PortForwardRepository {
 	return &portForwardRepo{db: db}
 }
 
-const portForwardSelectColumns = `id, rule_code, user_id, rule_name, source_device_id, target_device_id,
+const portForwardSelectColumns = `id, rule_code, user_id, rule_name, local_device_id, target_device_id,
 	protocol, local_port, target_port, status, created_at, updated_at, deleted_at`
 
 func (r *portForwardRepo) scanRule(scanner interface {
@@ -44,7 +44,7 @@ func (r *portForwardRepo) scanRule(scanner interface {
 		&rule.RuleCode,
 		&rule.UserID,
 		&rule.RuleName,
-		&rule.SourceDeviceID,
+		&rule.LocalDeviceID,
 		&rule.TargetDeviceID,
 		&rule.Protocol,
 		&rule.LocalPort,
@@ -61,7 +61,7 @@ func (r *portForwardRepo) Create(ctx context.Context, rule *domain.PortForwardRu
 		rule.RuleCode = codegen.Generate(codegen.EntityPortForward)
 	}
 
-	query := `INSERT INTO nl_port_forward_rules (rule_code, user_id, rule_name, source_device_id, target_device_id,
+	query := `INSERT INTO nl_port_forward_rules (rule_code, user_id, rule_name, local_device_id, target_device_id,
 		protocol, local_port, target_port, status, created_at, updated_at, deleted_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
@@ -73,7 +73,7 @@ func (r *portForwardRepo) Create(ctx context.Context, rule *domain.PortForwardRu
 		rule.RuleCode,
 		rule.UserID,
 		rule.RuleName,
-		rule.SourceDeviceID,
+		rule.LocalDeviceID,
 		rule.TargetDeviceID,
 		rule.Protocol,
 		rule.LocalPort,
@@ -138,12 +138,12 @@ func (r *portForwardRepo) GetByUserID(ctx context.Context, userID int64) ([]*dom
 	return r.scanRows(rows)
 }
 
-func (r *portForwardRepo) GetBySourceDeviceID(ctx context.Context, sourceDeviceID int64) ([]*domain.PortForwardRule, error) {
-	query := fmt.Sprintf(`SELECT %s FROM nl_port_forward_rules WHERE source_device_id = ? AND deleted_at IS NULL ORDER BY created_at DESC`, portForwardSelectColumns)
+func (r *portForwardRepo) GetByLocalDeviceID(ctx context.Context, localDeviceID int64) ([]*domain.PortForwardRule, error) {
+	query := fmt.Sprintf(`SELECT %s FROM nl_port_forward_rules WHERE local_device_id = ? AND deleted_at IS NULL ORDER BY created_at DESC`, portForwardSelectColumns)
 
-	rows, err := r.db.QueryContext(ctx, query, sourceDeviceID)
+	rows, err := r.db.QueryContext(ctx, query, localDeviceID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get port forward rules by source device id: %w", err)
+		return nil, fmt.Errorf("failed to get port forward rules by local device id: %w", err)
 	}
 	defer rows.Close()
 
@@ -163,7 +163,7 @@ func (r *portForwardRepo) GetByTargetDeviceID(ctx context.Context, targetDeviceI
 }
 
 func (r *portForwardRepo) Update(ctx context.Context, rule *domain.PortForwardRule) error {
-	query := `UPDATE nl_port_forward_rules SET rule_name = ?, source_device_id = ?, target_device_id = ?,
+	query := `UPDATE nl_port_forward_rules SET rule_name = ?, local_device_id = ?, target_device_id = ?,
 		protocol = ?, local_port = ?, target_port = ?, status = ?, updated_at = ?
 		WHERE id = ? AND deleted_at IS NULL`
 
@@ -171,7 +171,7 @@ func (r *portForwardRepo) Update(ctx context.Context, rule *domain.PortForwardRu
 
 	result, err := r.db.ExecContext(ctx, query,
 		rule.RuleName,
-		rule.SourceDeviceID,
+		rule.LocalDeviceID,
 		rule.TargetDeviceID,
 		rule.Protocol,
 		rule.LocalPort,

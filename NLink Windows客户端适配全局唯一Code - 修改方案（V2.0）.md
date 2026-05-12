@@ -28,7 +28,7 @@
 | `route_windows.go` | 路由操作与Code无关 |
 | `tun_windows.go` | TUN设备操作与Code无关 |
 | `service_windows.go` | Windows服务管理与Code无关 |
-| `connection/quic.go` 认证流程 | auth消息仍发送 `token` + `device_key`，auth_resp 仍返回 `device_id`(int64) + `assigned_ip` |
+| `connection/quic.go` 认证流程 | auth消息仍发送 `token` + `device_key`，auth_resp 返回 `device_code` |
 | `connection/heartbeat.go` | 心跳使用 `device_id`(int64) + `timestamp`，QUIC协议内部路由不涉及Code |
 | `nat/` 模块 | NAT探测与Code无关 |
 | `p2p/` 模块 | P2P打洞使用 `device_id`(string) 作为会话标识，不涉及Code |
@@ -419,7 +419,7 @@ fmt.Printf("  %-30s %-15s:%-6d -> %-15s:%-6d %-6s\n",
 | 消息类型 | 变更 |
 |----------|------|
 | `auth` | 不变，仍发送 `token` + `device_key` |
-| `auth_resp` | 不变，仍返回 `device_id`(int64) + `assigned_ip` |
+| `auth_resp` | 变更，仅返回 `device_code` |
 | `heartbeat` | 不变，仍使用 `device_id`(int64) |
 | `heartbeat_resp` | 不变 |
 | `device_list` / `device_list_resp` | 推送内容新增 `device_code` 字段 |
@@ -472,7 +472,7 @@ fmt.Printf("  %-30s %-15s:%-6d -> %-15s:%-6d %-6s\n",
 
 | 测试项 | 验证内容 |
 |--------|----------|
-| 设备注册 | auth_resp 中能获取 device_id，设备列表中能看到 device_code |
+| 设备注册 | auth_resp 中获取 device_code，设备列表中能看到 device_code |
 | 设备列表 | `nlink.exe devices` 命令正确显示 device_code |
 | 端口转发创建 | `nlink.exe pf add --target DEV_xxx` 使用 device_code |
 | 端口转发删除 | `nlink.exe pf remove PFR_xxx` 使用 rule_code |

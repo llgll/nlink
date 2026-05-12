@@ -12,7 +12,7 @@ CREATE DATABASE IF NOT EXISTS `nlink_db`
   DEFAULT CHARACTER SET utf8mb4
   DEFAULT COLLATE utf8mb4_unicode_ci;
 
-USE `nlink_db`;
+USE `nlink`;
 
 -- ============================================================================
 -- 1. 用户表
@@ -120,19 +120,19 @@ CREATE TABLE `nl_port_forward_rules` (
   `rule_code`        VARCHAR(32)   NOT NULL COMMENT '端口转发规则全局唯一业务Code（格式: PFR_ULID）',
   `user_id`          BIGINT UNSIGNED NOT NULL COMMENT '所属用户ID（关联 nl_user.id）',
   `rule_name`        VARCHAR(128)  NOT NULL DEFAULT '' COMMENT '规则名称',
-  `source_device_id` BIGINT UNSIGNED NOT NULL COMMENT '源设备ID（关联 nl_device.id）',
-  `target_device_id` BIGINT UNSIGNED NOT NULL COMMENT '目标设备ID（关联 nl_device.id）',
+  `local_device_id`  BIGINT UNSIGNED NOT NULL COMMENT '本地设备ID（关联 nl_device.id）',
+  `local_port`       INT UNSIGNED  NOT NULL COMMENT '本地设备监听端口',
   `protocol`         VARCHAR(4)    NOT NULL DEFAULT 'tcp' COMMENT '协议: tcp / udp',
-  `local_port`       INT UNSIGNED  NOT NULL COMMENT '源设备本地监听端口',
+  `target_device_id` BIGINT UNSIGNED NOT NULL COMMENT '目标设备ID（关联 nl_device.id）',
   `target_port`      INT UNSIGNED  NOT NULL COMMENT '目标设备服务端口',
   `status`           TINYINT       NOT NULL DEFAULT 1 COMMENT '0=禁用 1=启用',
   `created_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `deleted_at`       DATETIME      DEFAULT NULL COMMENT '软删除时间',
   UNIQUE KEY `uk_rule_code` (`rule_code`),
-  UNIQUE KEY `uk_source_port` (`source_device_id`, `local_port`, `protocol`, `deleted_at`),
+  UNIQUE KEY `uk_local_port` (`local_device_id`, `local_port`, `protocol`, `deleted_at`),
   KEY `idx_user_id` (`user_id`),
-  KEY `idx_source_device` (`source_device_id`),
+  KEY `idx_local_device` (`local_device_id`),
   KEY `idx_target_device` (`target_device_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='端口转发规则表';
 

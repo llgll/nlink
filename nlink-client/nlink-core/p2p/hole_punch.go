@@ -33,7 +33,7 @@ type PunchResult struct {
 
 // Execute 执行打洞（UDP优先，TCP兜底）
 func (h *HolePuncher) Execute(targetDeviceID string, remoteIP net.IP, remotePort int, useUDP, useTCP bool) (*PunchResult, error) {
-	logger.Infof("Starting hole punch to %s (UDP: %v, TCP: %v)", targetDeviceID, useUDP, useTCP)
+	logger.Infof("开始打洞到 %s (UDP: %v, TCP: %v)", targetDeviceID, useUDP, useTCP)
 
 	// 尝试UDP打洞
 	if useUDP {
@@ -45,7 +45,7 @@ func (h *HolePuncher) Execute(targetDeviceID string, remoteIP net.IP, remotePort
 				Success:  true,
 			}, nil
 		}
-		logger.Warnf("UDP punch failed: %v", err)
+		logger.Warnf("UDP 打洞失败: %v", err)
 	}
 
 	// 尝试TCP打洞
@@ -58,8 +58,8 @@ func (h *HolePuncher) Execute(targetDeviceID string, remoteIP net.IP, remotePort
 				Success:  true,
 			}, nil
 		}
-		logger.Warnf("TCP punch failed: %v", err)
+		logger.Warnf("TCP 打洞失败: %v", err)
 	}
 
-	return &PunchResult{Success: false}, fmt.Errorf("all punch methods failed")
+	return &PunchResult{Success: false}, fmt.Errorf("所有打洞方式均失败")
 }

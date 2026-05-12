@@ -20,7 +20,7 @@ type WindowsService struct {
 func NewWindowsService() *WindowsService {
 	return &WindowsService{
 		serviceName: "NLink",
-		displayName: "NLink P2P Virtual Network Client",
+		displayName: "NLink P2P 虚拟内网客户端",
 	}
 }
 
@@ -28,7 +28,7 @@ func NewWindowsService() *WindowsService {
 func (s *WindowsService) Install() error {
 	exe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("get executable path failed: %w", err)
+		return fmt.Errorf("获取可执行文件路径失败: %w", err)
 	}
 	exePath, err := filepath.Abs(exe)
 	if err != nil {
@@ -37,7 +37,7 @@ func (s *WindowsService) Install() error {
 
 	m, err := mgr.Connect()
 	if err != nil {
-		return fmt.Errorf("connect service manager failed: %w", err)
+		return fmt.Errorf("连接服务管理器失败: %w", err)
 	}
 	defer m.Disconnect()
 
@@ -45,23 +45,23 @@ func (s *WindowsService) Install() error {
 	svcExists, err := m.OpenService(s.serviceName)
 	if err == nil {
 		svcExists.Close()
-		return fmt.Errorf("service %s already exists", s.serviceName)
+		return fmt.Errorf("服务 %s 已存在", s.serviceName)
 	}
 
 	// 创建服务
 	svcCreate, err := m.CreateService(s.serviceName, exePath, mgr.Config{
 		DisplayName: s.displayName,
 		StartType:   mgr.StartAutomatic,
-		Description: "NLink decentralized P2P virtual network client",
+		Description: "NLink 去中心化P2P虚拟内网客户端",
 	})
 	if err != nil {
-		return fmt.Errorf("create service failed: %w", err)
+		return fmt.Errorf("创建服务失败: %w", err)
 	}
 	defer svcCreate.Close()
 
-	fmt.Printf("Service '%s' installed successfully\n", s.serviceName)
-	fmt.Printf("  Executable: %s\n", exePath)
-	fmt.Printf("  Start type: Automatic\n")
+	fmt.Printf("服务 '%s' 安装成功\n", s.serviceName)
+	fmt.Printf("  可执行文件: %s\n", exePath)
+	fmt.Printf("  启动类型: 自动\n")
 	return nil
 }
 
@@ -69,13 +69,13 @@ func (s *WindowsService) Install() error {
 func (s *WindowsService) Uninstall() error {
 	m, err := mgr.Connect()
 	if err != nil {
-		return fmt.Errorf("connect service manager failed: %w", err)
+		return fmt.Errorf("连接服务管理器失败: %w", err)
 	}
 	defer m.Disconnect()
 
 	service, err := m.OpenService(s.serviceName)
 	if err != nil {
-		return fmt.Errorf("service %s not found", s.serviceName)
+		return fmt.Errorf("服务 %s 不存在", s.serviceName)
 	}
 	defer service.Close()
 
@@ -87,10 +87,10 @@ func (s *WindowsService) Uninstall() error {
 	}
 
 	if err := service.Delete(); err != nil {
-		return fmt.Errorf("delete service failed: %w", err)
+		return fmt.Errorf("删除服务失败: %w", err)
 	}
 
-	fmt.Printf("Service '%s' uninstalled successfully\n", s.serviceName)
+	fmt.Printf("服务 '%s' 卸载成功\n", s.serviceName)
 	return nil
 }
 
@@ -104,15 +104,15 @@ func (s *WindowsService) Start() error {
 
 	service, err := m.OpenService(s.serviceName)
 	if err != nil {
-		return fmt.Errorf("service %s not found: %w", s.serviceName, err)
+		return fmt.Errorf("服务 %s 不存在: %w", s.serviceName, err)
 	}
 	defer service.Close()
 
 	if err := service.Start(); err != nil {
-		return fmt.Errorf("start service failed: %w", err)
+		return fmt.Errorf("启动服务失败: %w", err)
 	}
 
-	fmt.Printf("Service '%s' started\n", s.serviceName)
+	fmt.Printf("服务 '%s' 已启动\n", s.serviceName)
 	return nil
 }
 
@@ -126,7 +126,7 @@ func (s *WindowsService) Stop() error {
 
 	service, err := m.OpenService(s.serviceName)
 	if err != nil {
-		return fmt.Errorf("service %s not found: %w", s.serviceName, err)
+		return fmt.Errorf("服务 %s 不存在: %w", s.serviceName, err)
 	}
 	defer service.Close()
 
@@ -135,12 +135,12 @@ func (s *WindowsService) Stop() error {
 		return err
 	}
 	if status.State == svc.Stopped {
-		fmt.Printf("Service '%s' is already stopped\n", s.serviceName)
+		fmt.Printf("服务 '%s' 已经停止\n", s.serviceName)
 		return nil
 	}
 
 	if _, err := service.Control(svc.Stop); err != nil {
-		return fmt.Errorf("stop service failed: %w", err)
+		return fmt.Errorf("停止服务失败: %w", err)
 	}
 
 	// 等待停止
@@ -152,7 +152,7 @@ func (s *WindowsService) Stop() error {
 		}
 	}
 
-	fmt.Printf("Service '%s' stopped\n", s.serviceName)
+	fmt.Printf("服务 '%s' 已停止\n", s.serviceName)
 	return nil
 }
 
@@ -175,31 +175,31 @@ func (s *WindowsService) Status() (string, error) {
 
 	service, err := m.OpenService(s.serviceName)
 	if err != nil {
-		return "not installed", nil
+		return "未安装", nil
 	}
 	defer service.Close()
 
 	status, err := service.Query()
 	if err != nil {
-		return "unknown", err
+		return "未知", err
 	}
 
 	switch status.State {
 	case svc.Stopped:
-		return "stopped", nil
+		return "已停止", nil
 	case svc.StartPending:
-		return "starting", nil
+		return "启动中", nil
 	case svc.StopPending:
-		return "stopping", nil
+		return "停止中", nil
 	case svc.Running:
-		return "running", nil
+		return "运行中", nil
 	case svc.ContinuePending:
-		return "resuming", nil
+		return "恢复中", nil
 	case svc.PausePending:
-		return "pausing", nil
+		return "暂停中", nil
 	case svc.Paused:
-		return "paused", nil
+		return "已暂停", nil
 	default:
-		return "unknown", nil
+		return "未知", nil
 	}
 }

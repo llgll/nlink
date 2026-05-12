@@ -15,7 +15,7 @@ func Encode(msg *Message) ([]byte, error) {
 func Decode(data []byte) (*Message, error) {
 	var msg Message
 	if err := json.Unmarshal(data, &msg); err != nil {
-		return nil, fmt.Errorf("decode message failed: %w", err)
+		return nil, fmt.Errorf("解码消息失败: %w", err)
 	}
 	return &msg, nil
 }
@@ -35,11 +35,11 @@ func EncodeWithLength(msg *Message) ([]byte, error) {
 // DecodeWithLength 带长度前缀的解码
 func DecodeWithLength(data []byte) (*Message, int, error) {
 	if len(data) < 4 {
-		return nil, 0, fmt.Errorf("data too short")
+		return nil, 0, fmt.Errorf("数据过短")
 	}
 	length := binary.BigEndian.Uint32(data[:4])
 	if uint32(len(data)) < 4+length {
-		return nil, 0, fmt.Errorf("incomplete message")
+		return nil, 0, fmt.Errorf("消息不完整")
 	}
 	msg, err := Decode(data[4 : 4+length])
 	return msg, int(4 + length), err

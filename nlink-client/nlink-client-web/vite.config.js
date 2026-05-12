@@ -16,7 +16,7 @@ export default defineConfig({
     hmr: process.env.DISABLE_HMR !== "true",
     proxy: {
       "/api": {
-        target: "http://nlink.com:8082",
+        target: "http://v-nlink.com:8082",
         changeOrigin: true,
       },
     },

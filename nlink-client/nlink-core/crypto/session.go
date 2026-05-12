@@ -70,7 +70,7 @@ func (s *Session) Decrypt(data []byte) ([]byte, error) {
 	defer s.mu.RUnlock()
 	nonceSize := s.decryptKey.NonceSize()
 	if len(data) < nonceSize {
-		return nil, fmt.Errorf("data too short")
+		return nil, fmt.Errorf("数据过短")
 	}
 	nonce := data[:nonceSize]
 	ciphertext := data[nonceSize:]

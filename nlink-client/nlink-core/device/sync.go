@@ -46,7 +46,7 @@ func (s *Sync) HandleDeviceList(msg *protocol.Message) {
 		s.manager.UpdateDevice(info)
 	}
 
-	logger.Infof("Device list synced: %d devices", s.manager.Count())
+	logger.Infof("设备列表已同步: %d 台", s.manager.Count())
 }
 
 // HandleDeviceOnline 处理设备上线消息

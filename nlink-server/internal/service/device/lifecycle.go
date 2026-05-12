@@ -3,8 +3,8 @@ package device
 import (
 	"context"
 	"database/sql"
-	"fmt"
-	"strings"
+	"net"
+	"strconv"
 	"time"
 
 	"github.com/nlink/nlink-server/internal/cache"
@@ -76,17 +76,9 @@ func (lm *LifecycleManager) DeviceOnline(deviceID int64, connID, deviceName, pub
 
 		// Update database to mark online and refresh addresses.
 		// 更新数据库以标记上线并刷新地址。
-		publicIP := ""
-		publicPort := 0
-		if publicAddr != "" {
-			parts := strings.SplitN(publicAddr, ":", 2)
-			if len(parts) == 2 {
-				publicIP = parts[0]
-				fmt.Sscanf(parts[1], "%d", &publicPort)
-			}
-		}
+		publicIP, publicPort, ipv6Addr := parseAddr(publicAddr)
 
-		if err := lm.deviceRepo.UpdateHeartbeat(context.Background(), state.DeviceKey, deviceName, localAddr, publicIP, publicPort, ""); err != nil {
+		if err := lm.deviceRepo.UpdateHeartbeat(context.Background(), state.DeviceKey, deviceName, localAddr, publicIP, publicPort, ipv6Addr); err != nil {
 			lm.logger.Error("failed to update device online status in db",
 				zap.Int64("deviceID", deviceID),
 				zap.Error(err),
@@ -122,14 +114,20 @@ func (lm *LifecycleManager) DeviceOffline(deviceID int64) error {
 	if state, ok := lm.cache.GetDevice(deviceID); ok {
 		// Update database: set status to offline.
 		// 更新数据库：设置状态为离线。
+		// Parse public address to extract IP and port, handling both IPv4 and IPv6.
+		// 解析公网地址以提取 IP 和端口，兼容 IPv4 和 IPv6。
+		publicIP, publicPort, ipv6Addr := parseAddr(state.PublicAddr)
+
 		device := &domain.Device{
-			ID:        deviceID,
-			UserID:    state.UserID,
-			DeviceKey: state.DeviceKey,
-			Status:    domain.DeviceStatusOffline,
-			VirtualIP: sql.NullString{String: state.AssignedIP, Valid: state.AssignedIP != ""},
-			LanIP:     sql.NullString{String: state.LocalAddr, Valid: state.LocalAddr != ""},
-			PublicIP:  sql.NullString{String: state.PublicAddr, Valid: state.PublicAddr != ""},
+			ID:         deviceID,
+			UserID:     state.UserID,
+			DeviceKey:  state.DeviceKey,
+			Status:     domain.DeviceStatusOffline,
+			VirtualIP:  sql.NullString{String: state.AssignedIP, Valid: state.AssignedIP != ""},
+			LanIP:      sql.NullString{String: state.LocalAddr, Valid: state.LocalAddr != ""},
+			PublicIP:   sql.NullString{String: publicIP, Valid: publicIP != ""},
+			PublicPort: sql.NullInt64{Int64: int64(publicPort), Valid: publicPort > 0},
+			IPv6:       sql.NullString{String: ipv6Addr, Valid: ipv6Addr != ""},
 		}
 		if err := lm.deviceRepo.Update(context.Background(), device); err != nil {
 			lm.logger.Error("failed to update device offline status in db",
@@ -172,4 +170,31 @@ func (lm *LifecycleManager) StartStaleChecker(interval time.Duration) {
 			lm.CheckStaleDevices()
 		}
 	}()
+}
+
+// parseAddr extracts the IP, port, and IPv6 address from a network address string.
+// For IPv4 addresses (e.g., "1.2.3.4:8080"), it returns the IP, port, and empty IPv6.
+// For IPv6 addresses (e.g., "[2001:db8::1]:8080"), it returns empty IPv4, port, and the IPv6 address.
+// parseAddr 从网络地址字符串中提取 IP、端口和 IPv6 地址。
+func parseAddr(addr string) (publicIP string, publicPort int, ipv6Addr string) {
+	if addr == "" {
+		return "", 0, ""
+	}
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		// addr may be a bare IP without port.
+		host = addr
+	} else {
+		p, _ := strconv.Atoi(portStr)
+		publicPort = p
+	}
+
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return "", publicPort, ""
+	}
+	if ip.To4() != nil {
+		return host, publicPort, ""
+	}
+	return "", publicPort, host
 }

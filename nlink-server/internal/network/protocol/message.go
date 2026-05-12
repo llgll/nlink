@@ -12,6 +12,12 @@ const (
 
 	// Mesh management messages.
 	MsgTypeVirtualIPAssigned MessageType = "virtual_ip_assigned"
+	MsgTypeMeshDeviceJoined  MessageType = "mesh_device_joined"
+	MsgTypeMeshDeviceLeft    MessageType = "mesh_device_left"
+
+	// Port forward rule incremental messages.
+	MsgTypePortForwardRuleAdded   MessageType = "portforward_rule_added"
+	MsgTypePortForwardRuleDeleted MessageType = "portforward_rule_deleted"
 
 	// Heartbeat messages.
 	MsgTypeHeartbeat     MessageType = "heartbeat"
@@ -63,10 +69,10 @@ type AuthPayload struct {
 // AuthResponse is the response to an authentication request.
 type AuthResponse struct {
 	Success    bool   `json:"success"`
-	DeviceID   int64  `json:"device_id"`
+	DeviceID   int64  `json:"device_id,omitempty"`
 	DeviceCode string `json:"device_code,omitempty"`
 	DeviceName string `json:"device_name,omitempty"`
-	AssignedIP string `json:"assigned_ip"`
+	AssignedIP string `json:"assigned_ip,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
 
@@ -103,7 +109,7 @@ type PunchRequestPayload struct {
 
 // PunchOfferPayload contains connection parameters from one side.
 type PunchOfferPayload struct {
-	SourceDeviceID int64  `json:"source_device_id"`
+	LocalDeviceID  int64  `json:"local_device_id"`
 	TargetDeviceID int64  `json:"target_device_id"`
 	PublicIP       string `json:"public_ip"`
 	PublicPort     int    `json:"public_port"`
@@ -124,4 +130,38 @@ type PunchResultPayload struct {
 type ErrorPayload struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+}
+
+// MeshDeviceJoinedPayload is the payload for mesh_device_joined messages.
+type MeshDeviceJoinedPayload struct {
+	DeviceCode string `json:"device_code"`
+	DeviceName string `json:"device_name"`
+	VirtualIP  string `json:"virtual_ip"`
+	Status     string `json:"status"`
+}
+
+// MeshDeviceLeftPayload is the payload for mesh_device_left messages.
+type MeshDeviceLeftPayload struct {
+	DeviceCode string `json:"device_code"`
+}
+
+// PortForwardRuleAddedPayload is the payload for portforward_rule_added messages.
+type PortForwardRuleAddedPayload struct {
+	RuleCode         string `json:"rule_code"`
+	SourceDeviceCode string `json:"source_device_code"`
+	TargetDeviceCode string `json:"target_device_code"`
+	Protocol         string `json:"protocol"`
+	LocalPort        int    `json:"local_port"`
+	TargetPort       int    `json:"target_port"`
+	Status           string `json:"status"`
+}
+
+// PortForwardRuleDeletedPayload is the payload for portforward_rule_deleted messages.
+type PortForwardRuleDeletedPayload struct {
+	RuleCode string `json:"rule_code"`
+}
+
+// DeviceOfflinePayload is the payload for device_offline messages.
+type DeviceOfflinePayload struct {
+	DeviceID int64 `json:"device_id"`
 }

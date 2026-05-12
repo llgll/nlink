@@ -39,7 +39,7 @@ func (m *Manager) SetCurrentDevice(info *DeviceInfo) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.currentDevice = info
-	logger.Infof("Current device: %s (%s)", info.DeviceID, info.VirtualIP)
+	logger.Infof("当前设备: %s (%s)", info.DeviceID, info.VirtualIP)
 }
 
 // GetCurrentDevice 获取当前设备信息
@@ -56,9 +56,9 @@ func (m *Manager) UpdateDevice(info *DeviceInfo) {
 	old, exists := m.devices[info.DeviceID]
 	m.devices[info.DeviceID] = info
 	if !exists {
-		logger.Infof("Device online: %s (%s)", info.DeviceID, info.VirtualIP)
+		logger.Infof("设备上线: %s (%s)", info.DeviceID, info.VirtualIP)
 	} else if old.Status != info.Status {
-		logger.Infof("Device %s status: %s -> %s", info.DeviceID, old.Status, info.Status)
+		logger.Infof("设备 %s 状态: %s -> %s", info.DeviceID, old.Status, info.Status)
 	}
 }
 
@@ -67,7 +67,7 @@ func (m *Manager) RemoveDevice(deviceID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.devices, deviceID)
-	logger.Infof("Device removed: %s", deviceID)
+	logger.Infof("设备已移除: %s", deviceID)
 }
 
 // GetDevice 获取设备信息
@@ -132,7 +132,7 @@ func (m *Manager) SetDeviceOffline(deviceID string) {
 	defer m.mu.Unlock()
 	if info, ok := m.devices[deviceID]; ok {
 		info.Status = "offline"
-		logger.Infof("Device offline: %s", deviceID)
+		logger.Infof("设备离线: %s", deviceID)
 	}
 }
 

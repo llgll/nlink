@@ -30,17 +30,17 @@ type PortForwardRule struct {
 	// RuleName is a human-readable name for the rule.
 	// RuleName 是规则的可读名称。
 	RuleName string `json:"rule_name" db:"rule_name"`
-	// SourceDeviceID is the ID of the device that initiates the connection.
-	// SourceDeviceID 是发起连接的设备ID。
-	SourceDeviceID int64 `json:"source_device_id" db:"source_device_id"`
+	// LocalDeviceID is the ID of the local device that listens for incoming connections.
+	// LocalDeviceID 是本地设备的ID，负责监听入站连接。
+	LocalDeviceID int64 `json:"local_device_id" db:"local_device_id"`
 	// TargetDeviceID is the ID of the device that receives the forwarded traffic.
 	// TargetDeviceID 是接收转发流量的设备ID。
 	TargetDeviceID int64 `json:"target_device_id" db:"target_device_id"`
 	// Protocol is the network protocol used (e.g., "tcp", "udp").
 	// Protocol 是使用的网络协议（例如 "tcp"、"udp"）。
 	Protocol string `json:"protocol" db:"protocol"`
-	// LocalPort is the port on the source device to listen on.
-	// LocalPort 是源设备上监听的端口。
+	// LocalPort is the port on the local device to listen on.
+	// LocalPort 是本地设备上监听的端口。
 	LocalPort int `json:"local_port" db:"local_port"`
 	// TargetPort is the port on the target device to forward traffic to.
 	// TargetPort 是目标设备上转发流量到的端口。

@@ -20,13 +20,13 @@ func NewUDPPuncher(timeout time.Duration) *UDPPuncher {
 
 // Punch 执行UDP打洞
 func (p *UDPPuncher) Punch(localPort int, remoteIP net.IP, remotePort int) (*net.UDPConn, error) {
-	logger.Infof("UDP punch: local:%d -> %s:%d", localPort, remoteIP, remotePort)
+	logger.Infof("UDP 打洞: 本地:%d -> %s:%d", localPort, remoteIP, remotePort)
 
 	// 绑定本地端口
 	localAddr := &net.UDPAddr{Port: localPort}
 	conn, err := net.ListenUDP("udp", localAddr)
 	if err != nil {
-		return nil, fmt.Errorf("listen UDP failed: %w", err)
+		return nil, fmt.Errorf("UDP 监听失败: %w", err)
 	}
 
 	// 设置超时
@@ -38,7 +38,7 @@ func (p *UDPPuncher) Punch(localPort int, remoteIP net.IP, remotePort int) (*net
 
 	for i := 0; i < 3; i++ {
 		if _, err := conn.WriteToUDP(punchData, remoteAddr); err != nil {
-			logger.Warnf("Send punch packet failed: %v", err)
+			logger.Warnf("发送打洞包失败: %v", err)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -48,9 +48,9 @@ func (p *UDPPuncher) Punch(localPort int, remoteIP net.IP, remotePort int) (*net
 	n, addr, err := conn.ReadFromUDP(buf)
 	if err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("UDP punch timeout: %w", err)
+		return nil, fmt.Errorf("UDP 打洞超时: %w", err)
 	}
 
-	logger.Infof("UDP punch success from %s, received %d bytes", addr, n)
+	logger.Infof("UDP 打洞成功，来源: %s，接收 %d 字节", addr, n)
 	return conn, nil
 }

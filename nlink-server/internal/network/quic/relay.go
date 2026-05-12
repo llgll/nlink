@@ -11,7 +11,7 @@ import (
 
 // RelayHeader identifies the relay session in the stream.
 type RelayHeader struct {
-	SourceDeviceID int64
+	LocalDeviceID  int64
 	TargetDeviceID int64
 	RuleID         int64
 }
@@ -30,9 +30,9 @@ func NewRelayForwarder(logger *zap.Logger) *RelayForwarder {
 
 // WriteRelayHeader writes a relay header to the stream.
 func (rf *RelayForwarder) WriteRelayHeader(stream quic.Stream, header *RelayHeader) error {
-	// Write header: sourceDeviceID(8) + targetDeviceID(8) + ruleID(8) = 24 bytes
+	// Write header: localDeviceID(8) + targetDeviceID(8) + ruleID(8) = 24 bytes
 	buf := make([]byte, 24)
-	binary.BigEndian.PutUint64(buf[0:8], uint64(header.SourceDeviceID))
+	binary.BigEndian.PutUint64(buf[0:8], uint64(header.LocalDeviceID))
 	binary.BigEndian.PutUint64(buf[8:16], uint64(header.TargetDeviceID))
 	binary.BigEndian.PutUint64(buf[16:24], uint64(header.RuleID))
 
@@ -50,7 +50,7 @@ func (rf *RelayForwarder) ReadRelayHeader(stream quic.Stream) (*RelayHeader, err
 	}
 
 	return &RelayHeader{
-		SourceDeviceID: int64(binary.BigEndian.Uint64(buf[0:8])),
+		LocalDeviceID:  int64(binary.BigEndian.Uint64(buf[0:8])),
 		TargetDeviceID: int64(binary.BigEndian.Uint64(buf[8:16])),
 		RuleID:         int64(binary.BigEndian.Uint64(buf[16:24])),
 	}, nil

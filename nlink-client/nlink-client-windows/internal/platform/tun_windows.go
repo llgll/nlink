@@ -43,12 +43,12 @@ func (d *WintunDevice) Create(name string, ip net.IP, mtu int) error {
 	// 1. 加载wintun.dll
 	dllPath := findWintunDLL()
 	if dllPath == "" {
-		return fmt.Errorf("wintun.dll not found")
+		return fmt.Errorf("未找到 wintun.dll")
 	}
 
 	dll, err := windows.LoadDLL(dllPath)
 	if err != nil {
-		return fmt.Errorf("load wintun.dll failed: %w", err)
+		return fmt.Errorf("加载 wintun.dll 失败: %w", err)
 	}
 	defer dll.Release()
 
@@ -60,7 +60,7 @@ func (d *WintunDevice) Create(name string, ip net.IP, mtu int) error {
 		0,
 	)
 	if adapter == 0 {
-		return fmt.Errorf("create adapter failed: %w", err)
+		return fmt.Errorf("创建适配器失败: %w", err)
 	}
 	d.adapter = adapter
 
@@ -68,13 +68,13 @@ func (d *WintunDevice) Create(name string, ip net.IP, mtu int) error {
 	startSession := dll.MustFindProc("WintunStartSession")
 	session, _, err := startSession.Call(adapter, 0)
 	if session == 0 {
-		return fmt.Errorf("start session failed: %w", err)
+		return fmt.Errorf("启动会话失败: %w", err)
 	}
 	d.session = session
 
 	// 4. 配置IP地址
 	if err := configureIP(name, ip, mtu); err != nil {
-		return fmt.Errorf("configure IP failed: %w", err)
+		return fmt.Errorf("配置IP失败: %w", err)
 	}
 
 	d.running = true
@@ -84,7 +84,7 @@ func (d *WintunDevice) Create(name string, ip net.IP, mtu int) error {
 // Read 读取数据包
 func (d *WintunDevice) Read(buf []byte) (int, error) {
 	if !d.running {
-		return 0, fmt.Errorf("device not running")
+		return 0, fmt.Errorf("设备未运行")
 	}
 
 	dll, err := windows.LoadDLL(findWintunDLL())
@@ -97,7 +97,7 @@ func (d *WintunDevice) Read(buf []byte) (int, error) {
 	packetSize := uint32(0)
 	packet, _, err := receivePacket.Call(d.session, uintptr(unsafe.Pointer(&packetSize)))
 	if packet == 0 {
-		return 0, fmt.Errorf("receive packet failed: %w", err)
+		return 0, fmt.Errorf("接收数据包失败: %w", err)
 	}
 
 	//nolint:govet // packet is a valid pointer returned from wintun DLL call, safe to convert
@@ -112,7 +112,7 @@ func (d *WintunDevice) Read(buf []byte) (int, error) {
 // Write 写入数据包
 func (d *WintunDevice) Write(buf []byte) (int, error) {
 	if !d.running {
-		return 0, fmt.Errorf("device not running")
+		return 0, fmt.Errorf("设备未运行")
 	}
 
 	dll, err := windows.LoadDLL(findWintunDLL())
@@ -124,7 +124,7 @@ func (d *WintunDevice) Write(buf []byte) (int, error) {
 	allocateSendPacket := dll.MustFindProc("WintunAllocateSendPacket")
 	packet, _, err := allocateSendPacket.Call(d.session, uintptr(len(buf)))
 	if packet == 0 {
-		return 0, fmt.Errorf("allocate send packet failed: %w", err)
+		return 0, fmt.Errorf("分配发送缓冲区失败: %w", err)
 	}
 
 	//nolint:govet // packet is a valid pointer returned from wintun DLL call, safe to convert

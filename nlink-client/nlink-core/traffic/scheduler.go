@@ -12,9 +12,9 @@ import (
 type RouteType int
 
 const (
-	RouteLAN RouteType = iota // 局域网直连
-	RouteP2P                  // P2P直连
-	RouteRelay                // 中转
+	RouteLAN   RouteType = iota // 局域网直连
+	RouteP2P                    // P2P直连
+	RouteRelay                  // 中转
 )
 
 func (r RouteType) String() string {
@@ -83,7 +83,7 @@ func (s *Scheduler) Send(dstIP net.IP, data []byte) error {
 	case RouteRelay:
 		return s.relay.Send(dstIP, data)
 	default:
-		return fmt.Errorf("unknown route type")
+		return fmt.Errorf("未知的路由类型")
 	}
 }
 
@@ -100,6 +100,6 @@ func (s *Scheduler) setRoute(dstIP string, routeType RouteType) {
 	old := s.routeTable[dstIP]
 	s.routeTable[dstIP] = routeType
 	if old != routeType {
-		logger.Infof("Route change: %s %s -> %s", dstIP, old, routeType)
+		logger.Infof("路由变更: %s %s -> %s", dstIP, old, routeType)
 	}
 }

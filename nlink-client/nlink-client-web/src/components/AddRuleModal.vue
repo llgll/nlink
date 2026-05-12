@@ -1,6 +1,7 @@
 <script setup>
-import { ref } from "vue";
+import { ref, computed, onMounted } from "vue";
 import { useRuleStore } from "../stores/rule";
+import { useDeviceStore } from "../stores/device";
 
 const props = defineProps({
     show: Boolean,
@@ -13,22 +14,46 @@ const props = defineProps({
 const emit = defineEmits(["close"]);
 
 const ruleStore = useRuleStore();
+const deviceStore = useDeviceStore();
+
+// 获取设备列表（排除当前设备）
+const availableDevices = computed(() => {
+    return deviceStore.devices.filter(
+        (d) => d.deviceCode !== props.deviceCode && d.status === "ONLINE",
+    );
+});
 
 const newRule = ref({
     name: "",
     protocol: "TCP",
     localPort: "",
+    targetDeviceCode: "",
     targetIp: "",
     targetPort: "",
     status: "active",
 });
 
+// 当选择设备时自动填充IP
+function onDeviceSelect(deviceCode) {
+    newRule.value.targetDeviceCode = deviceCode;
+    const device = deviceStore.devices.find((d) => d.deviceCode === deviceCode);
+    if (device) {
+        newRule.value.targetIp = device.innerIp || device.outerIp;
+    }
+}
+
 async function addRule() {
-    if (!newRule.value.name || !newRule.value.localPort) return;
+    if (
+        !newRule.value.name ||
+        !newRule.value.localPort ||
+        !newRule.value.targetDeviceCode
+    )
+        return;
     const ruleData = {
         name: newRule.value.name,
         protocol: newRule.value.protocol,
         port: newRule.value.localPort,
+        target_device_code: newRule.value.targetDeviceCode,
         target_ip: newRule.value.targetIp,
         target_port: newRule.value.targetPort,
     };
@@ -50,6 +75,7 @@ function resetForm() {
         name: "",
         protocol: "TCP",
         localPort: "",
+        targetDeviceCode: "",
         targetIp: "",
         targetPort: "",
         status: "active",
@@ -156,14 +182,30 @@ function resetForm() {
                     <div class="space-y-1">
                         <label
                             class="text-[10px] font-bold text-outline uppercase"
-                            >目标地址 (IP)</label
+                            >目标设备</label
                         >
-                        <input
-                            v-model="newRule.targetIp"
-                            type="text"
-                            class="w-full border-b border-outline-variant py-2 text-sm outline-none font-mono"
-                            placeholder="例如: 192.168.1.100"
-                        />
+                        <select
+                            v-model="newRule.targetDeviceCode"
+                            @change="onDeviceSelect($event.target.value)"
+                            class="w-full border-b border-outline-variant py-2 text-sm outline-none bg-transparent"
+                        >
+                            <option value="" disabled>请选择目标设备</option>
+                            <option
+                                v-for="device in availableDevices"
+                                :key="device.deviceCode"
+                                :value="device.deviceCode"
+                            >
+                                {{ device.name }} ({{
+                                    device.innerIp || device.outerIp
+                                }})
+                            </option>
+                        </select>
+                        <p
+                            v-if="availableDevices.length === 0"
+                            class="text-xs text-outline mt-1"
+                        >
+                            暂无可用的在线设备
+                        </p>
                     </div>
                     <div class="space-y-1">
                         <label

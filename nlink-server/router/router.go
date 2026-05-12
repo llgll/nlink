@@ -31,6 +31,11 @@ func NewRouter(
 	publicMux.HandleFunc("POST /api/user/register", userCtrl.Register)
 	publicMux.HandleFunc("POST /api/user/login", userCtrl.Login)
 
+	// Swagger 接口文档（公开访问，无需认证）
+	publicMux.HandleFunc("GET /swagger/", httpSwagger.Handler(
+		httpSwagger.URL("/swagger/doc.json"),
+	))
+
 	// ---- 受保护路由（需要认证） ----
 	protectedMux := http.NewServeMux()
 
@@ -59,17 +64,13 @@ func NewRouter(
 	protectedMux.HandleFunc("PATCH /api/mesh/devices/{code}", meshCtrl.UpdateVirtualIP)
 	protectedMux.HandleFunc("DELETE /api/mesh/devices/{code}", meshCtrl.ReleaseVirtualIP)
 
-	// Swagger 接口文档
-	protectedMux.HandleFunc("/swagger/", httpSwagger.Handler(
-		httpSwagger.URL("/swagger/doc.json"),
-	))
-
 	logger.Info("HTTP 路由注册完成")
 
 	// ---- 组合：公开路由直接放行，受保护路由走认证中间件 ----
 	mainMux := http.NewServeMux()
 	mainMux.Handle("/api/user/register", publicMux)
 	mainMux.Handle("/api/user/login", publicMux)
+	mainMux.Handle("/swagger/", publicMux)
 	mainMux.Handle("/", middleware.AuthMiddleware(authSvc)(protectedMux))
 
 	return mainMux

@@ -27,7 +27,7 @@ func (r *WindowsRoute) SetTunName(name string) {
 func (r *WindowsRoute) AddRoute(cidr string, tunName string) error {
 	parts := strings.Split(cidr, "/")
 	if len(parts) != 2 {
-		return fmt.Errorf("invalid CIDR: %s", cidr)
+		return fmt.Errorf("无效的CIDR: %s", cidr)
 	}
 	dest := parts[0]
 	mask := cidrToMask(parts[1])
@@ -38,7 +38,7 @@ func (r *WindowsRoute) AddRoute(cidr string, tunName string) error {
 		if strings.Contains(string(out), "exists") {
 			return nil
 		}
-		return fmt.Errorf("add route failed: %s, %v", string(out), err)
+		return fmt.Errorf("添加路由失败: %s, %v", string(out), err)
 	}
 	return nil
 }
@@ -47,7 +47,7 @@ func (r *WindowsRoute) AddRoute(cidr string, tunName string) error {
 func (r *WindowsRoute) DeleteRoute(cidr string) error {
 	parts := strings.Split(cidr, "/")
 	if len(parts) != 2 {
-		return fmt.Errorf("invalid CIDR: %s", cidr)
+		return fmt.Errorf("无效的CIDR: %s", cidr)
 	}
 	dest := parts[0]
 	mask := cidrToMask(parts[1])
@@ -58,7 +58,7 @@ func (r *WindowsRoute) DeleteRoute(cidr string) error {
 		if strings.Contains(string(out), "not find") {
 			return nil
 		}
-		return fmt.Errorf("delete route failed: %s, %v", string(out), err)
+		return fmt.Errorf("删除路由失败: %s, %v", string(out), err)
 	}
 	return nil
 }

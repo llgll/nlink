@@ -83,7 +83,7 @@ func (c *QUICClient) Connect() error {
 	hostPort, err := c.parseHostPort(c.serverURL)
 	if err != nil {
 		c.setState(StateDisconnected)
-		return fmt.Errorf("invalid server URL: %w", err)
+		return fmt.Errorf("无效的服务器地址: %w", err)
 	}
 
 	// TLS 配置（开发环境接受自签名证书）
@@ -105,7 +105,7 @@ func (c *QUICClient) Connect() error {
 	conn, err := quic.DialAddr(ctx, hostPort, tlsCfg, quicCfg)
 	if err != nil {
 		c.setState(StateDisconnected)
-		return fmt.Errorf("QUIC dial failed: %w", err)
+		return fmt.Errorf("QUIC 连接失败: %w", err)
 	}
 	c.conn = conn
 
@@ -114,14 +114,14 @@ func (c *QUICClient) Connect() error {
 	if err != nil {
 		c.setState(StateDisconnected)
 		conn.CloseWithError(0, "stream open failed")
-		return fmt.Errorf("open signaling stream: %w", err)
+		return fmt.Errorf("打开信令流失败: %w", err)
 	}
 
 	// 写入流类型标识（0x01 = signaling）
 	if _, err := stream.Write([]byte{0x01}); err != nil {
 		c.setState(StateDisconnected)
 		conn.CloseWithError(0, "stream type write failed")
-		return fmt.Errorf("write stream type: %w", err)
+		return fmt.Errorf("写入流类型标识失败: %w", err)
 	}
 	c.stream = stream
 
@@ -129,7 +129,7 @@ func (c *QUICClient) Connect() error {
 	if err := c.sendAuth(); err != nil {
 		c.setState(StateDisconnected)
 		conn.CloseWithError(0, "auth failed")
-		return fmt.Errorf("auth failed: %w", err)
+		return fmt.Errorf("认证失败: %w", err)
 	}
 
 	c.setState(StateConnected)
@@ -141,7 +141,7 @@ func (c *QUICClient) Connect() error {
 	c.heartbeatStopCh = make(chan struct{})
 	go c.heartbeatLoop()
 
-	logger.Infof("QUIC connected to %s", c.serverURL)
+	logger.Infof("已连接到 QUIC 服务器 %s", c.serverURL)
 	return nil
 }
 
@@ -152,7 +152,7 @@ func (c *QUICClient) Send(msg *protocol.Message) error {
 	c.mu.RUnlock()
 
 	if stream == nil {
-		return fmt.Errorf("not connected")
+		return fmt.Errorf("未连接")
 	}
 
 	// 将客户端消息转换为服务端格式
@@ -251,7 +251,7 @@ func (c *QUICClient) setState(state ConnState) {
 	c.state = state
 	c.mu.Unlock()
 	if old != state {
-		logger.Infof("Connection state: %s -> %s", old, state)
+		logger.Infof("连接状态: %s -> %s", old, state)
 	}
 }
 
@@ -278,28 +278,28 @@ func (c *QUICClient) sendAuth() error {
 	}
 
 	if err := c.writeServerMessage(msg); err != nil {
-		return fmt.Errorf("send auth: %w", err)
+		return fmt.Errorf("发送认证请求失败: %w", err)
 	}
 
 	resp, err := c.readServerMessage()
 	if err != nil {
-		return fmt.Errorf("read auth response: %w", err)
+		return fmt.Errorf("读取认证响应失败: %w", err)
 	}
 
 	respType, _ := resp["type"].(string)
 	if respType != "auth_resp" {
-		return fmt.Errorf("unexpected auth response type: %s", respType)
+		return fmt.Errorf("未知的认证响应类型: %s", respType)
 	}
 
 	respPayload, _ := resp["payload"].(map[string]interface{})
 	if respPayload == nil {
-		return fmt.Errorf("auth response missing payload")
+		return fmt.Errorf("认证响应缺少 payload")
 	}
 
 	success, _ := respPayload["success"].(bool)
 	if !success {
 		errMsg, _ := respPayload["error"].(string)
-		return fmt.Errorf("auth failed: %s", errMsg)
+		return fmt.Errorf("认证失败: %s", errMsg)
 	}
 
 	if deviceID, ok := respPayload["device_id"].(float64); ok && deviceID > 0 {
@@ -315,7 +315,7 @@ func (c *QUICClient) sendAuth() error {
 		c.virtualIP = assignedIP
 	}
 
-	logger.Infof("QUIC auth successful")
+	logger.Infof("QUIC 认证成功")
 	return nil
 }
 
@@ -330,7 +330,7 @@ func (c *QUICClient) readLoop() {
 
 		msg, err := c.readServerMessage()
 		if err != nil {
-			logger.Errorf("QUIC read error: %v", err)
+			logger.Errorf("QUIC 读取错误: %v", err)
 			c.setState(StateDisconnected)
 			go c.reconnect()
 			return
@@ -373,7 +373,7 @@ func (c *QUICClient) heartbeatLoop() {
 			c.mu.RUnlock()
 
 			if elapsed > c.heartbeatTimeout {
-				logger.Warnf("Heartbeat timeout, triggering reconnect")
+				logger.Warnf("心跳超时，触发重连")
 				c.setState(StateDisconnected)
 				go c.reconnect()
 				return
@@ -384,7 +384,7 @@ func (c *QUICClient) heartbeatLoop() {
 			connState := c.state
 			c.mu.RUnlock()
 			if connState != StateConnected && connState != StateOnline {
-				logger.Debugf("Skipping heartbeat, state: %s", connState)
+				logger.Debugf("跳过心跳发送，当前状态: %s", connState)
 				continue
 			}
 
@@ -402,7 +402,7 @@ func (c *QUICClient) heartbeatLoop() {
 				"payload":     json.RawMessage(hbPayload),
 			}
 			if err := c.writeServerMessage(msg); err != nil {
-				logger.Errorf("Heartbeat send failed: %v", err)
+				logger.Errorf("心跳发送失败: %v", err)
 			}
 		}
 	}
@@ -433,11 +433,11 @@ func (c *QUICClient) reconnect() {
 		}
 
 		c.setState(StateReconnecting)
-		logger.Infof("Reconnecting in %v...", interval)
+		logger.Infof("将在 %v 后重连...", interval)
 		time.Sleep(interval)
 
 		if err := c.Connect(); err != nil {
-			logger.Errorf("Reconnect failed: %v", err)
+			logger.Errorf("重连失败: %v", err)
 			interval *= 2
 			if interval > c.maxReconnectInterval {
 				interval = c.maxReconnectInterval
@@ -445,7 +445,7 @@ func (c *QUICClient) reconnect() {
 			continue
 		}
 
-		logger.Infof("Reconnected successfully")
+		logger.Infof("重连成功")
 
 		// 调用重连回调（重新注册等）
 		c.mu.RLock()
@@ -465,7 +465,7 @@ func (c *QUICClient) reconnect() {
 func (c *QUICClient) writeServerMessage(msg interface{}) error {
 	data, err := json.Marshal(msg)
 	if err != nil {
-		return fmt.Errorf("marshal message: %w", err)
+		return fmt.Errorf("序列化消息失败: %w", err)
 	}
 
 	lengthBuf := make([]byte, 4)
@@ -476,14 +476,14 @@ func (c *QUICClient) writeServerMessage(msg interface{}) error {
 
 	// stream 可能在重连过程中被置 nil，必须检查
 	if c.stream == nil {
-		return fmt.Errorf("stream is nil, connection lost")
+		return fmt.Errorf("流为空，连接已断开")
 	}
 
 	if _, err := c.stream.Write(lengthBuf); err != nil {
-		return fmt.Errorf("write length prefix: %w", err)
+		return fmt.Errorf("写入长度前缀失败: %w", err)
 	}
 	if _, err := c.stream.Write(data); err != nil {
-		return fmt.Errorf("write message: %w", err)
+		return fmt.Errorf("写入消息失败: %w", err)
 	}
 	return nil
 }
@@ -492,22 +492,22 @@ func (c *QUICClient) writeServerMessage(msg interface{}) error {
 func (c *QUICClient) readServerMessage() (map[string]interface{}, error) {
 	lengthBuf := make([]byte, 4)
 	if _, err := io.ReadFull(c.stream, lengthBuf); err != nil {
-		return nil, fmt.Errorf("read length prefix: %w", err)
+		return nil, fmt.Errorf("读取长度前缀失败: %w", err)
 	}
 
 	length := binary.BigEndian.Uint32(lengthBuf)
 	if length > 1024*1024 {
-		return nil, fmt.Errorf("message too large: %d bytes", length)
+		return nil, fmt.Errorf("消息过大: %d 字节", length)
 	}
 
 	data := make([]byte, length)
 	if _, err := io.ReadFull(c.stream, data); err != nil {
-		return nil, fmt.Errorf("read message payload: %w", err)
+		return nil, fmt.Errorf("读取消息体失败: %w", err)
 	}
 
 	var msg map[string]interface{}
 	if err := json.Unmarshal(data, &msg); err != nil {
-		return nil, fmt.Errorf("unmarshal message: %w", err)
+		return nil, fmt.Errorf("解析消息失败: %w", err)
 	}
 
 	return msg, nil
@@ -526,21 +526,25 @@ var clientToServerTypeMap = map[string]string{
 }
 
 var serverToClientTypeMap = map[string]string{
-	"heartbeat_resp":      "heartbeat_resp",
-	"device_list":         "device_list",
-	"device_list_resp":    "device_list",
-	"device_online":       "device_online",
-	"device_offline":      "device_offline",
-	"punch_request":       "p2p_request",
-	"punch_offer":         "p2p_response",
-	"punch_answer":        "p2p_punch",
-	"punch_result":        "p2p_result",
-	"punch_ready":         "p2p_result",
-	"rule_create_resp":    "portforward_sync",
-	"rule_delete_resp":    "portforward_sync",
-	"rule_list_resp":      "portforward_sync",
-	"virtual_ip_assigned": "virtual_ip_assigned",
-	"error":               "error",
+	"heartbeat_resp":           "heartbeat_resp",
+	"device_list":              "device_list",
+	"device_list_resp":         "device_list",
+	"device_online":            "device_online",
+	"device_offline":           "device_offline",
+	"punch_request":            "p2p_request",
+	"punch_offer":              "p2p_response",
+	"punch_answer":             "p2p_punch",
+	"punch_result":             "p2p_result",
+	"punch_ready":              "p2p_result",
+	"rule_create_resp":         "portforward_sync",
+	"rule_delete_resp":         "portforward_sync",
+	"rule_list_resp":           "portforward_sync",
+	"virtual_ip_assigned":      "virtual_ip_assigned",
+	"mesh_device_joined":       "mesh_device_joined",
+	"mesh_device_left":         "mesh_device_left",
+	"portforward_rule_added":   "portforward_rule_added",
+	"portforward_rule_deleted": "portforward_rule_deleted",
+	"error":                    "error",
 }
 
 // clientToServerMsg 将客户端消息转换为服务端格式

@@ -9,6 +9,7 @@ import (
 
 	"github.com/nlink/nlink-server/config"
 	"github.com/nlink/nlink-server/internal/cache"
+	"github.com/nlink/nlink-server/internal/network/protocol"
 	"github.com/nlink/nlink-server/internal/service/user"
 	"github.com/nlink/nlink-server/internal/workerpool"
 	"github.com/quic-go/quic-go"
@@ -127,6 +128,16 @@ func (s *Server) handleConnection(quicConn quic.Connection) {
 				zap.Int64("deviceID", deviceID),
 				zap.String("remote", connID),
 			)
+
+			// 广播 device_offline 给其他在线设备
+			if deviceState, ok := s.cache.GetDevice(deviceID); ok {
+				offlinePayload := &protocol.DeviceOfflinePayload{
+					DeviceID: deviceID,
+				}
+				if err := s.BroadcastToOthers(deviceState.UserID, deviceID, protocol.MsgTypeDeviceOffline, offlinePayload); err != nil {
+					s.logger.Error("broadcast device_offline failed", zap.Error(err))
+				}
+			}
 		}
 	}
 
@@ -163,6 +174,79 @@ func (s *Server) SendToDevice(deviceID int64, data []byte) error {
 	}
 
 	return conn.SendSignaling(data)
+}
+
+// BroadcastToOthers sends a message to all online devices of the same user,
+// excluding the specified device.
+func (s *Server) BroadcastToOthers(userID int64, excludeDeviceID int64, msgType protocol.MessageType, payload interface{}) error {
+	// 获取该用户的所有在线设备
+	deviceIDs := s.cache.GetUserDevices(userID)
+
+	payloadData, err := protocol.MarshalPayload(payload)
+	if err != nil {
+		return fmt.Errorf("marshal payload: %w", err)
+	}
+
+	msg := &protocol.Message{
+		Type:    msgType,
+		Payload: payloadData,
+	}
+
+	data, err := protocol.MarshalMessage(msg)
+	if err != nil {
+		return fmt.Errorf("marshal message: %w", err)
+	}
+
+	for _, deviceID := range deviceIDs {
+		if deviceID == excludeDeviceID {
+			continue // 跳过触发事件的设备
+		}
+		if err := s.SendToDevice(deviceID, data); err != nil {
+			s.logger.Debug("broadcast skip device",
+				zap.Int64("deviceID", deviceID),
+				zap.Error(err),
+			)
+		}
+	}
+	return nil
+}
+
+// BroadcastToUserDevices sends a message to specific devices.
+func (s *Server) BroadcastToUserDevices(userID int64, deviceIDs []int64, msgType protocol.MessageType, payload interface{}) error {
+	payloadData, err := protocol.MarshalPayload(payload)
+	if err != nil {
+		return fmt.Errorf("marshal payload: %w", err)
+	}
+
+	msg := &protocol.Message{
+		Type:    msgType,
+		Payload: payloadData,
+	}
+
+	data, err := protocol.MarshalMessage(msg)
+	if err != nil {
+		return fmt.Errorf("marshal message: %w", err)
+	}
+
+	for _, deviceID := range deviceIDs {
+		if err := s.SendToDevice(deviceID, data); err != nil {
+			s.logger.Debug("send to device failed",
+				zap.Int64("deviceID", deviceID),
+				zap.Error(err),
+			)
+		}
+	}
+	return nil
+}
+
+// GetConnectionByDeviceID returns the connection for a given device ID.
+// It looks up the device in the cache to find its connID, then returns the Connection.
+func (s *Server) GetConnectionByDeviceID(deviceID int64) (*Connection, bool) {
+	deviceState, ok := s.cache.GetDevice(deviceID)
+	if !ok {
+		return nil, false
+	}
+	return s.GetConnection(deviceState.ConnID)
 }
 
 // ActiveConnections returns the number of active connections.

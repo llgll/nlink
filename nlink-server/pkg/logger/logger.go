@@ -83,6 +83,13 @@ func Init(level, output string, opts ...Option) error {
 	return nil
 }
 
+// SetGlobal sets the global logger directly. Use this when the caller
+// has already built a *zap.Logger (e.g. with a custom core) and wants
+// logger.Get() to return it.
+func SetGlobal(l *zap.Logger) {
+	globalLogger = l
+}
+
 // Get returns the global logger. If Init has not been called, returns a nop logger.
 func Get() *zap.Logger {
 	if globalLogger == nil {
@@ -119,8 +126,8 @@ func parseLevel(level string) (zapcore.Level, error) {
 
 // options holds optional logger configuration.
 type options struct {
-	rotateConfig   *RotateConfig
-	addCallerSkip  int
+	rotateConfig  *RotateConfig
+	addCallerSkip int
 }
 
 // Option is a functional option for logger configuration.

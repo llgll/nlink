@@ -17,11 +17,19 @@ type DeviceNotifier interface {
 	SendToDevice(deviceID int64, data []byte) error
 }
 
+// Broadcaster 是用于向设备广播消息的接口。
+type Broadcaster interface {
+	BroadcastToOthers(userID int64, excludeDeviceID int64, msgType protocol.MessageType, payload interface{}) error
+	BroadcastToUserDevices(userID int64, deviceIDs []int64, msgType protocol.MessageType, payload interface{}) error
+	SendToDevice(deviceID int64, data []byte) error
+}
+
 // MeshHandler 提供组网管理的 HTTP 接口。
 type MeshHandler struct {
-	deviceMgr device.Manager
-	notifier  DeviceNotifier
-	logger    *zap.Logger
+	deviceMgr   device.Manager
+	notifier    DeviceNotifier
+	broadcaster Broadcaster
+	logger      *zap.Logger
 }
 
 // NewMeshHandler 创建一个新的 MeshHandler。
@@ -31,6 +39,11 @@ func NewMeshHandler(deviceMgr device.Manager, notifier DeviceNotifier, logger *z
 		notifier:  notifier,
 		logger:    logger.Named("mesh-handler"),
 	}
+}
+
+// SetBroadcaster 设置用于向设备广播消息的接口。
+func (h *MeshHandler) SetBroadcaster(b Broadcaster) {
+	h.broadcaster = b
 }
 
 // --- 请求/响应结构体 ---
@@ -147,6 +160,19 @@ func (h *MeshHandler) AssignVirtualIP(w http.ResponseWriter, r *http.Request) {
 
 	// If device is online, push virtual_ip_assigned message.
 	h.pushVirtualIPAssigned(dev.ID, req.VirtualIP)
+
+	// 广播 mesh_device_joined 给其他在线设备
+	if h.broadcaster != nil {
+		go func() {
+			joinedPayload := &protocol.MeshDeviceJoinedPayload{
+				DeviceCode: dev.DeviceCode,
+				DeviceName: dev.DeviceName,
+				VirtualIP:  req.VirtualIP,
+				Status:     "online",
+			}
+			h.broadcaster.BroadcastToOthers(dev.UserID, dev.ID, protocol.MsgTypeMeshDeviceJoined, joinedPayload)
+		}()
+	}
 
 	h.logger.Info("virtual IP assigned via API",
 		zap.String("deviceCode", req.DeviceCode),
@@ -272,6 +298,16 @@ func (h *MeshHandler) ReleaseVirtualIP(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error("release virtual IP failed", zap.Error(err))
 		utils.RespFail(w, http.StatusInternalServerError, "failed to release virtual IP")
 		return
+	}
+
+	// 广播 mesh_device_left 给其他在线设备
+	if h.broadcaster != nil {
+		go func() {
+			leftPayload := &protocol.MeshDeviceLeftPayload{
+				DeviceCode: dev.DeviceCode,
+			}
+			h.broadcaster.BroadcastToOthers(dev.UserID, dev.ID, protocol.MsgTypeMeshDeviceLeft, leftPayload)
+		}()
 	}
 
 	h.logger.Info("virtual IP released via API",

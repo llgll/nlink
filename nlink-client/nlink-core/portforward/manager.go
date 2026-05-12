@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/nlink/core/logger"
+	"github.com/nlink/core/p2p"
 )
 
 // ForwardRule 端口转发规则
@@ -33,32 +34,36 @@ const (
 func (s TunnelStatus) String() string {
 	switch s {
 	case TunnelStatusDisconnected:
-		return "Disconnected"
+		return "已断开"
 	case TunnelStatusConnecting:
-		return "Connecting"
+		return "连接中"
 	case TunnelStatusConnected:
-		return "Connected"
+		return "已连接"
 	case TunnelStatusRelay:
-		return "Relay"
+		return "中转"
 	case TunnelStatusWaiting:
-		return "Waiting"
+		return "等待中"
 	default:
-		return "Unknown"
+		return "未知"
 	}
 }
 
 // Manager 端口转发管理器
 type Manager struct {
-	rules   map[string]*ForwardRule
-	tunnels map[string]TunnelStatus // targetDeviceID -> status
-	mu      sync.RWMutex
+	rules     map[string]*ForwardRule // ruleCode -> rule
+	tunnels   map[string]TunnelStatus // targetDeviceCode -> status
+	listeners map[string]*Listener    // ruleCode -> listener
+	mu        sync.RWMutex
+	pool      *p2p.Pool // 共享P2P连接池
 }
 
 // NewManager 创建端口转发管理器
-func NewManager() *Manager {
+func NewManager(pool *p2p.Pool) *Manager {
 	return &Manager{
-		rules:   make(map[string]*ForwardRule),
-		tunnels: make(map[string]TunnelStatus),
+		rules:     make(map[string]*ForwardRule),
+		tunnels:   make(map[string]TunnelStatus),
+		listeners: make(map[string]*Listener),
+		pool:      pool,
 	}
 }
 
@@ -68,11 +73,11 @@ func (m *Manager) AddRule(rule *ForwardRule) error {
 	defer m.mu.Unlock()
 
 	if rule.RuleCode == "" {
-		return fmt.Errorf("rule_code is required")
+		return fmt.Errorf("规则编号不能为空")
 	}
 
 	m.rules[rule.RuleCode] = rule
-	logger.Infof("Port forward rule added: %s (%s:%d -> %s:%d)",
+	logger.Infof("端口转发规则已添加: %s (%s:%d -> %s:%d)",
 		rule.RuleCode, rule.Protocol, rule.LocalPort, rule.TargetDeviceCode, rule.TargetPort)
 	return nil
 }
@@ -83,11 +88,11 @@ func (m *Manager) RemoveRule(ruleCode string) error {
 	defer m.mu.Unlock()
 
 	if _, ok := m.rules[ruleCode]; !ok {
-		return fmt.Errorf("rule not found: %s", ruleCode)
+		return fmt.Errorf("规则未找到: %s", ruleCode)
 	}
 
 	delete(m.rules, ruleCode)
-	logger.Infof("Port forward rule removed: %s", ruleCode)
+	logger.Infof("端口转发规则已删除: %s", ruleCode)
 	return nil
 }
 
@@ -98,11 +103,11 @@ func (m *Manager) EnableRule(ruleCode string) error {
 
 	rule, ok := m.rules[ruleCode]
 	if !ok {
-		return fmt.Errorf("rule not found: %s", ruleCode)
+		return fmt.Errorf("规则未找到: %s", ruleCode)
 	}
 
 	rule.Enabled = true
-	logger.Infof("Port forward rule enabled: %s", ruleCode)
+	logger.Infof("端口转发规则已启用: %s", ruleCode)
 	return nil
 }
 
@@ -113,11 +118,11 @@ func (m *Manager) DisableRule(ruleCode string) error {
 
 	rule, ok := m.rules[ruleCode]
 	if !ok {
-		return fmt.Errorf("rule not found: %s", ruleCode)
+		return fmt.Errorf("规则未找到: %s", ruleCode)
 	}
 
 	rule.Enabled = false
-	logger.Infof("Port forward rule disabled: %s", ruleCode)
+	logger.Infof("端口转发规则已禁用: %s", ruleCode)
 	return nil
 }
 
@@ -155,7 +160,7 @@ func (m *Manager) SetTunnelStatus(targetDeviceCode string, status TunnelStatus) 
 	old := m.tunnels[targetDeviceCode]
 	m.tunnels[targetDeviceCode] = status
 	if old != status {
-		logger.Infof("Tunnel %s status: %s -> %s", targetDeviceCode, old, status)
+		logger.Infof("隧道 %s 状态: %s -> %s", targetDeviceCode, old, status)
 	}
 }
 
@@ -200,4 +205,110 @@ func (m *Manager) EnabledRuleCount() int {
 		}
 	}
 	return count
+}
+
+// ─── 监听器管理 ─────────────────────────────────────────────
+
+// StartListener 为指定规则启动本地监听器
+func (m *Manager) StartListener(ruleCode string, tunnelMgr *Multiplexer) error {
+	m.mu.Lock()
+
+	rule, ok := m.rules[ruleCode]
+	if !ok {
+		m.mu.Unlock()
+		return fmt.Errorf("规则未找到: %s", ruleCode)
+	}
+
+	if !rule.Enabled {
+		m.mu.Unlock()
+		return fmt.Errorf("规则已禁用: %s", ruleCode)
+	}
+
+	// 检查是否已有监听器在运行
+	if existing, exists := m.listeners[ruleCode]; exists {
+		m.mu.Unlock()
+		// 停止旧监听器后重新创建
+		existing.Stop()
+		m.mu.Lock()
+	}
+
+	listener := NewListener(rule, tunnelMgr, m.pool)
+	if err := listener.Start(); err != nil {
+		m.mu.Unlock()
+		return fmt.Errorf("启动规则 %s 的监听器失败: %w", ruleCode, err)
+	}
+
+	m.listeners[ruleCode] = listener
+	m.mu.Unlock()
+
+	logger.Infof("规则 %s 的监听器已启动 (端口 %d)", ruleCode, rule.LocalPort)
+	return nil
+}
+
+// StopListener 停止指定规则的监听器
+func (m *Manager) StopListener(ruleCode string) error {
+	m.mu.Lock()
+	listener, ok := m.listeners[ruleCode]
+	if !ok {
+		m.mu.Unlock()
+		return nil // 没有监听器，直接返回
+	}
+	delete(m.listeners, ruleCode)
+	m.mu.Unlock()
+
+	if err := listener.Stop(); err != nil {
+		return fmt.Errorf("停止规则 %s 的监听器失败: %w", ruleCode, err)
+	}
+
+	logger.Infof("规则 %s 的监听器已停止", ruleCode)
+	return nil
+}
+
+// StartAllListeners 为所有启用的规则启动监听器
+func (m *Manager) StartAllListeners(tunnelMgr *Multiplexer) {
+	m.mu.RLock()
+	rules := make([]*ForwardRule, 0)
+	for _, rule := range m.rules {
+		if rule.Enabled {
+			rules = append(rules, rule)
+		}
+	}
+	m.mu.RUnlock()
+
+	started := 0
+	for _, rule := range rules {
+		if err := m.StartListener(rule.RuleCode, tunnelMgr); err != nil {
+			logger.Errorf("启动规则 %s 的监听器失败: %v", rule.RuleCode, err)
+		} else {
+			started++
+		}
+	}
+
+	if started > 0 {
+		logger.Infof("已启动 %d 个端口转发监听器", started)
+	}
+}
+
+// StopAllListeners 停止所有监听器
+func (m *Manager) StopAllListeners() {
+	m.mu.Lock()
+	listeners := make(map[string]*Listener)
+	for k, v := range m.listeners {
+		listeners[k] = v
+	}
+	m.listeners = make(map[string]*Listener)
+	m.mu.Unlock()
+
+	stopped := 0
+	for ruleCode, listener := range listeners {
+		if err := listener.Stop(); err != nil {
+			logger.Errorf("停止规则 %s 的监听器失败: %v", ruleCode, err)
+		} else {
+			stopped++
+		}
+	}
+
+	if stopped > 0 {
+		logger.Infof("已停止 %d 个端口转发监听器", stopped)
+	}
 }

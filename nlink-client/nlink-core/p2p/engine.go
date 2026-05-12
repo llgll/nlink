@@ -26,55 +26,26 @@ func NewEngine() *Engine {
 
 // Punch 执行P2P打洞
 func (e *Engine) Punch(targetDeviceID string, remoteIP net.IP, remotePort int) (*Session, error) {
-	logger.Infof("Starting P2P punch to %s (%s:%d)", targetDeviceID, remoteIP, remotePort)
+	logger.Infof("开始 P2P 打洞到 %s (%s:%d)", targetDeviceID, remoteIP, remotePort)
 
-	// 检查是否已有会话
 	if session, ok := e.GetSession(targetDeviceID); ok && session.Established {
 		return session, nil
 	}
 
-	// 创建新会话
 	session := NewSession(targetDeviceID)
-
-	// 尝试UDP打洞
-	if err := e.udpPunch(session, remoteIP, remotePort); err == nil {
+	puncher := NewHolePuncher(10 * time.Second)
+	result, err := puncher.Execute(targetDeviceID, remoteIP, remotePort, true, true)
+	if err == nil && result.Success {
 		session.Established = true
-		session.ConnType = "udp"
+		session.ConnType = result.ConnType
+		session.Conn = result.Conn
+		session.RemoteIP = remoteIP.String()
+		session.RemotePort = remotePort
 		e.SetSession(targetDeviceID, session)
-		logger.Infof("P2P UDP punch success to %s", targetDeviceID)
+		logger.Infof("P2P 打洞成功到 %s，方式: %s", targetDeviceID, result.ConnType)
 		return session, nil
 	}
-
-	// 尝试TCP打洞
-	if err := e.tcpPunch(session, remoteIP, remotePort); err == nil {
-		session.Established = true
-		session.ConnType = "tcp"
-		e.SetSession(targetDeviceID, session)
-		logger.Infof("P2P TCP punch success to %s", targetDeviceID)
-		return session, nil
-	}
-
-	return nil, fmt.Errorf("P2P punch failed to %s", targetDeviceID)
-}
-
-func (e *Engine) udpPunch(session *Session, remoteIP net.IP, remotePort int) error {
-	// TODO: 实现UDP打洞
-	// 1. 本地监听UDP端口
-	// 2. 向远程发送UDP打洞包
-	// 3. 等待远程响应
-	// 4. 建立双向UDP通信
-	time.Sleep(100 * time.Millisecond) // 模拟打洞
-	return fmt.Errorf("UDP punch not implemented")
-}
-
-func (e *Engine) tcpPunch(session *Session, remoteIP net.IP, remotePort int) error {
-	// TODO: 实现TCP打洞
-	// 1. 本地监听TCP端口
-	// 2. 同时向远程发起TCP连接
-	// 3. 利用SYN包打穿NAT
-	// 4. 建立TCP连接
-	time.Sleep(100 * time.Millisecond) // 模拟打洞
-	return fmt.Errorf("TCP punch not implemented")
+	return nil, fmt.Errorf("P2P 打洞失败到 %s", targetDeviceID)
 }
 
 // GetSession 获取P2P会话

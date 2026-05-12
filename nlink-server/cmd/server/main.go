@@ -36,6 +36,7 @@ import (
 	"github.com/nlink/nlink-server/internal/service/relay"
 	"github.com/nlink/nlink-server/internal/service/user"
 	"github.com/nlink/nlink-server/internal/workerpool"
+	"github.com/nlink/nlink-server/pkg/logger"
 	"github.com/nlink/nlink-server/router"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -242,6 +243,9 @@ func main() {
 		pool,
 		logger,
 	)
+
+	// Wire up the broadcaster so the handler can look up connections for relay.
+	handler.SetBroadcaster(quicServer)
 
 	if err := quicServer.Start(); err != nil {
 		logger.Fatal("failed to start QUIC server", zap.Error(err))
@@ -469,8 +473,96 @@ func generateSelfSignedCert(certFile, keyFile string) (tls.Certificate, error) {
 	return cert, nil
 }
 
-// initLogger creates a zap.Logger with the given log configuration.
-// initLogger 根据给定的日志配置创建 zap.Logger。
+// customLogCore 自定义日志核心，输出格式：时间 [级别] [文件路径] 消息
+//
+// Example:
+//
+//	2026-05-12 15:54:19 [INFO] [cmd/server/main.go:67] NLink 内核启动中...
+
+type customLogCore struct {
+	level  zapcore.LevelEnabler
+	out    zapcore.WriteSyncer
+	fields []zapcore.Field // 由 With() 积累的字段
+}
+
+func newCustomLogCore(enab zapcore.LevelEnabler, out zapcore.WriteSyncer) *customLogCore {
+	return &customLogCore{level: enab, out: out}
+}
+
+func (c *customLogCore) Enabled(lvl zapcore.Level) bool {
+	return c.level.Enabled(lvl)
+}
+
+func (c *customLogCore) With(fields []zapcore.Field) zapcore.Core {
+	newFields := make([]zapcore.Field, len(c.fields)+len(fields))
+	copy(newFields, c.fields)
+	copy(newFields[len(c.fields):], fields)
+	return &customLogCore{
+		level:  c.level,
+		out:    c.out,
+		fields: newFields,
+	}
+}
+
+func (c *customLogCore) Check(ent zapcore.Entry, ce *zapcore.CheckedEntry) *zapcore.CheckedEntry {
+	if c.Enabled(ent.Level) {
+		return ce.AddCore(ent, c)
+	}
+	return ce
+}
+
+func (c *customLogCore) Write(ent zapcore.Entry, fields []zapcore.Field) error {
+	// 合并 With() 积累的字段与本次调用的字段
+	allFields := make([]zapcore.Field, 0, len(c.fields)+len(fields))
+	allFields = append(allFields, c.fields...)
+	allFields = append(allFields, fields...)
+
+	// 格式：时间 [级别] [文件路径] 消息
+	buf := make([]byte, 0, 256)
+	buf = append(buf, ent.Time.Format("2006-01-02 15:04:05")...)
+	buf = append(buf, " ["...)
+	buf = append(buf, ent.Level.CapitalString()...)
+	buf = append(buf, "]"...)
+
+	if ent.Caller.Defined {
+		buf = append(buf, " ["...)
+		buf = append(buf, ent.Caller.TrimmedPath()...)
+		buf = append(buf, "]"...)
+	}
+
+	buf = append(buf, ' ')
+	buf = append(buf, ent.Message...)
+
+	// 追加结构化字段
+	if len(allFields) > 0 {
+		enc := zapcore.NewMapObjectEncoder()
+		for _, f := range allFields {
+			f.AddTo(enc)
+		}
+		for k, v := range enc.Fields {
+			buf = append(buf, fmt.Sprintf(" %s=%v", k, v)...)
+		}
+	}
+
+	buf = append(buf, '\n')
+
+	if ent.Stack != "" {
+		buf = append(buf, ent.Stack...)
+		buf = append(buf, '\n')
+	}
+
+	_, err := c.out.Write(buf)
+	return err
+}
+
+func (c *customLogCore) Sync() error {
+	return c.out.Sync()
+}
+
+// initLogger 初始化日志记录器。
+// 日志同时输出到控制台和文件，文件采用每日一个文件的模式，
+// 文件名格式为 server-YYYY-MM-DD.log。
+// 使用 pkg/logger 包的轮转写入器，支持每日轮转、按大小轮转、自动清理过期日志。
 func initLogger(cfg config.LogConfig) (*zap.Logger, error) {
 	// Parse log level.
 	// 解析日志级别。
@@ -479,51 +571,43 @@ func initLogger(cfg config.LogConfig) (*zap.Logger, error) {
 		level = zapcore.InfoLevel
 	}
 
-	// Configure log rotation using lumberjack.
-	// Note: In production, use "gopkg.in/natefinish/lumberjack.v2"
-	// For now, use a simple file syncer.
-	// 配置日志轮转（使用 lumberjack）。
-	// 注意：在生产环境中应使用 "gopkg.in/natefinish/lumberjack.v2"
-	// 目前使用简单的文件同步器。
-	// 同时输出到控制台和文件。
-	// Output to both console and file.
+	// Configure log output.
+	// 配置日志输出。
 	consoleSyncer := zapcore.AddSync(os.Stdout)
 	var writeSyncer zapcore.WriteSyncer
 	if cfg.Output != "" {
 		// 确保日志目录存在。
-		// Ensure log directory exists.
 		if err := os.MkdirAll(filepath.Dir(cfg.Output), 0755); err != nil {
 			return nil, fmt.Errorf("create log directory: %w", err)
 		}
-		file, err := os.OpenFile(cfg.Output, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if err != nil {
-			return nil, fmt.Errorf("open log file: %w", err)
+
+		// 使用每日文件轮转写入器。
+		rotateCfg := &logger.RotateConfig{
+			Filename:   cfg.Output,
+			MaxSize:    cfg.MaxSize,
+			MaxBackups: cfg.MaxBackups,
+			MaxAge:     cfg.MaxAge,
+			Compress:   cfg.Compress,
+			Daily:      true,
 		}
-		// 同时写入文件和控制台
-		writeSyncer = zapcore.NewMultiWriteSyncer(file, consoleSyncer)
+		fileSyncer, err := logger.NewRotatingWriter(rotateCfg)
+		if err != nil {
+			return nil, fmt.Errorf("create rotating writer: %w", err)
+		}
+		// 同时写入文件和控制台。
+		writeSyncer = zapcore.NewMultiWriteSyncer(fileSyncer, consoleSyncer)
 	} else {
 		writeSyncer = consoleSyncer
 	}
 
-	// Configure encoder.
-	// 配置日志编码器。
-	encoderConfig := zap.NewProductionEncoderConfig()
-	encoderConfig.TimeKey = "ts"
-	encoderConfig.EncodeTime = func(t time.Time, enc zapcore.PrimitiveArrayEncoder) {
-		enc.AppendString(t.Format("2006-01-02 15:04:05"))
-	}
-	encoderConfig.EncodeLevel = zapcore.CapitalLevelEncoder
+	core := newCustomLogCore(level, writeSyncer)
 
-	core := zapcore.NewCore(
-		zapcore.NewJSONEncoder(encoderConfig),
-		writeSyncer,
-		level,
-	)
-
-	logger := zap.New(core,
+	zapLogger := zap.New(core,
 		zap.AddCaller(),
 		zap.AddStacktrace(zapcore.ErrorLevel),
 	)
 
-	return logger, nil
+	logger.SetGlobal(zapLogger)
+
+	return zapLogger, nil
 }

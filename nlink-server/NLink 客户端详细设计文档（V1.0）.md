@@ -333,7 +333,7 @@ B生成临时X25519密钥对 ──┘
    - `device_name`：设备名称
    - `lan_ip`：局域网IP
    - `os_type`：操作系统类型
-4. 服务端校验Token合法性，有效则返回 device_id 和 assigned_ip
+4. 服务端校验Token合法性，有效则返回 device_code
 5. 持久化存储到BadgerDB
 
 **Token管理**：
@@ -1423,8 +1423,7 @@ User/UI         Client              Kernel              Server
   │               │                   │  {token, device_key,│
   │               │                   │   device_name,    │
   │               │                   │   lan_ip, os_type}│
-  │               │                   │◄──返回device_id   │
-  │               │                   │    + assigned_ip  │
+  │               │                   │◄──返回device_code │
   │               │                   │                   │
   │               │                   │──创建TUN────────►│
   │               │                   │◄──网卡就绪────────│
@@ -1792,8 +1791,7 @@ sudo rpm -i nlink-client_amd64.rpm
   "type": "auth_resp",
   "payload": {
     "success": true,
-    "device_id": 1,
-    "assigned_ip": "10.200.0.2"
+    "device_code": "01JEXXXXXXXXXXXXXXXXXXX"
   }
 }
 ```

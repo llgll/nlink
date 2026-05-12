@@ -17,29 +17,35 @@ definitions:
           ID is the primary key of the rule.
           ID 是规则的主键。
         type: integer
+      local_device_id:
+        description: |-
+          LocalDeviceID is the ID of the local device that listens for incoming connections.
+          LocalDeviceID 是本地设备的ID，负责监听入站连接。
+        type: integer
       local_port:
         description: |-
-          LocalPort is the port on the source device to listen on.
-          LocalPort 是源设备上监听的端口。
+          LocalPort is the port on the local device to listen on.
+          LocalPort 是本地设备上监听的端口。
         type: integer
       protocol:
         description: |-
           Protocol is the network protocol used (e.g., "tcp", "udp").
           Protocol 是使用的网络协议（例如 "tcp"、"udp"）。
         type: string
+      rule_code:
+        description: |-
+          RuleCode is the globally unique business code for the rule (format: PFR_ULID).
+          RuleCode 是规则的全局唯一业务Code（格式: PFR_ULID）。
+        type: string
       rule_name:
         description: |-
           RuleName is a human-readable name for the rule.
           RuleName 是规则的可读名称。
         type: string
-      source_device_id:
-        description: |-
-          SourceDeviceID is the ID of the device that initiates the connection.
-          SourceDeviceID 是发起连接的设备ID。
-        type: integer
+
       status:
         allOf:
-        - $ref: '#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardStatus'
+          - $ref: "#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardStatus"
         description: |-
           Status indicates whether the rule is enabled or disabled.
           Status 表示规则是否启用或禁用。
@@ -66,16 +72,16 @@ definitions:
     type: object
   github_com_nlink_nlink-server_internal_domain.PortForwardStatus:
     enum:
-    - 0
-    - 1
+      - 0
+      - 1
     type: integer
     x-enum-varnames:
-    - PortForwardStatusDisabled
-    - PortForwardStatusEnabled
+      - PortForwardStatusDisabled
+      - PortForwardStatusEnabled
   internal_controller.DeviceDetailResponse:
     properties:
       device:
-        $ref: '#/definitions/internal_controller.DeviceResponse'
+        $ref: "#/definitions/internal_controller.DeviceResponse"
       success:
         type: boolean
     type: object
@@ -85,7 +91,7 @@ definitions:
         type: integer
       devices:
         items:
-          $ref: '#/definitions/internal_controller.DeviceResponse'
+          $ref: "#/definitions/internal_controller.DeviceResponse"
         type: array
       success:
         type: boolean
@@ -171,21 +177,21 @@ paths:
   /api/devices:
     get:
       consumes:
-      - application/json
+        - application/json
       description: 获取当前用户的所有设备
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
       produces:
-      - application/json
+        - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_controller.DeviceListResponse'
+            $ref: "#/definitions/internal_controller.DeviceListResponse"
         "401":
           description: unauthorized
           schema:
@@ -195,33 +201,33 @@ paths:
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 获取设备列表
       tags:
-      - device
+        - device
     post:
       consumes:
-      - application/json
+        - application/json
       description: 为当前用户注册一个新设备
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
-      - description: 设备注册信息
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/internal_controller.DeviceRegisterRequest'
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
+        - description: 设备注册信息
+          in: body
+          name: body
+          required: true
+          schema:
+            $ref: "#/definitions/internal_controller.DeviceRegisterRequest"
       produces:
-      - application/json
+        - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/internal_controller.DeviceDetailResponse'
+            $ref: "#/definitions/internal_controller.DeviceDetailResponse"
         "400":
           description: invalid request
           schema:
@@ -235,28 +241,28 @@ paths:
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 注册设备
       tags:
-      - device
+        - device
   /api/devices/{id}:
     delete:
       consumes:
-      - application/json
+        - application/json
       description: 根据设备ID删除一个设备
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
-      - description: 设备 ID
-        in: path
-        name: id
-        required: true
-        type: integer
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
+        - description: 设备 ID
+          in: path
+          name: id
+          required: true
+          type: integer
       produces:
-      - application/json
+        - application/json
       responses:
         "200":
           description: OK
@@ -281,32 +287,32 @@ paths:
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 删除设备
       tags:
-      - device
+        - device
     get:
       consumes:
-      - application/json
+        - application/json
       description: 根据设备ID获取设备详细信息
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
-      - description: 设备 ID
-        in: path
-        name: id
-        required: true
-        type: integer
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
+        - description: 设备 ID
+          in: path
+          name: id
+          required: true
+          type: integer
       produces:
-      - application/json
+        - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_controller.DeviceDetailResponse'
+            $ref: "#/definitions/internal_controller.DeviceDetailResponse"
         "401":
           description: unauthorized
           schema:
@@ -320,38 +326,38 @@ paths:
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 获取设备详情
       tags:
-      - device
+        - device
     put:
       consumes:
-      - application/json
+        - application/json
       description: 根据设备ID更新设备信息
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
-      - description: 设备 ID
-        in: path
-        name: id
-        required: true
-        type: integer
-      - description: 更新信息
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/internal_controller.DeviceUpdateRequest'
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
+        - description: 设备 ID
+          in: path
+          name: id
+          required: true
+          type: integer
+        - description: 更新信息
+          in: body
+          name: body
+          required: true
+          schema:
+            $ref: "#/definitions/internal_controller.DeviceUpdateRequest"
       produces:
-      - application/json
+        - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_controller.DeviceDetailResponse'
+            $ref: "#/definitions/internal_controller.DeviceDetailResponse"
         "400":
           description: invalid request
           schema:
@@ -369,29 +375,29 @@ paths:
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 更新设备信息
       tags:
-      - device
+        - device
   /api/rules:
     get:
       consumes:
-      - application/json
+        - application/json
       description: 获取当前用户的所有端口转发规则
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
       produces:
-      - application/json
+        - application/json
       responses:
         "200":
           description: OK
           schema:
             items:
-              $ref: '#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardRule'
+              $ref: "#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardRule"
             type: array
         "401":
           description: unauthorized
@@ -402,33 +408,33 @@ paths:
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 获取端口转发规则列表
       tags:
-      - port-forward
+        - port-forward
     post:
       consumes:
-      - application/json
+        - application/json
       description: 为当前用户创建一条新的端口转发规则
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
-      - description: 规则信息
-        in: body
-        name: rule
-        required: true
-        schema:
-          $ref: '#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardRule'
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
+        - description: 规则信息
+          in: body
+          name: rule
+          required: true
+          schema:
+            $ref: "#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardRule"
       produces:
-      - application/json
+        - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardRule'
+            $ref: "#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardRule"
         "400":
           description: invalid request body
           schema:
@@ -442,28 +448,28 @@ paths:
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 创建端口转发规则
       tags:
-      - port-forward
+        - port-forward
   /api/rules/{id}:
     delete:
       consumes:
-      - application/json
+        - application/json
       description: 根据规则ID删除一条端口转发规则
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
-      - description: 规则 ID
-        in: path
-        name: id
-        required: true
-        type: integer
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
+        - description: 规则 ID
+          in: path
+          name: id
+          required: true
+          type: integer
       produces:
-      - application/json
+        - application/json
       responses:
         "204":
           description: No Content
@@ -486,32 +492,32 @@ paths:
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 删除端口转发规则
       tags:
-      - port-forward
+        - port-forward
     get:
       consumes:
-      - application/json
+        - application/json
       description: 根据规则ID获取端口转发规则详情
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
-      - description: 规则 ID
-        in: path
-        name: id
-        required: true
-        type: integer
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
+        - description: 规则 ID
+          in: path
+          name: id
+          required: true
+          type: integer
       produces:
-      - application/json
+        - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardRule'
+            $ref: "#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardRule"
         "401":
           description: unauthorized
           schema:
@@ -525,38 +531,38 @@ paths:
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 获取单条规则详情
       tags:
-      - port-forward
+        - port-forward
     put:
       consumes:
-      - application/json
+        - application/json
       description: 根据规则ID更新端口转发规则
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
-      - description: 规则 ID
-        in: path
-        name: id
-        required: true
-        type: integer
-      - description: 更新后的规则信息
-        in: body
-        name: rule
-        required: true
-        schema:
-          $ref: '#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardRule'
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
+        - description: 规则 ID
+          in: path
+          name: id
+          required: true
+          type: integer
+        - description: 更新后的规则信息
+          in: body
+          name: rule
+          required: true
+          schema:
+            $ref: "#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardRule"
       produces:
-      - application/json
+        - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardRule'
+            $ref: "#/definitions/github_com_nlink_nlink-server_internal_domain.PortForwardRule"
         "400":
           description: invalid request body
           schema:
@@ -578,29 +584,29 @@ paths:
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 更新端口转发规则
       tags:
-      - port-forward
+        - port-forward
   /api/user/login:
     post:
       consumes:
-      - application/json
+        - application/json
       description: 验证用户身份并返回访问令牌
       parameters:
-      - description: 登录信息
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/internal_controller.LoginRequest'
+        - description: 登录信息
+          in: body
+          name: body
+          required: true
+          schema:
+            $ref: "#/definitions/internal_controller.LoginRequest"
       produces:
-      - application/json
+        - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_controller.TokenResponse'
+            $ref: "#/definitions/internal_controller.TokenResponse"
         "400":
           description: invalid request body
           schema:
@@ -615,20 +621,20 @@ paths:
             type: string
       summary: 用户登录
       tags:
-      - user
+        - user
   /api/user/logout:
     post:
       consumes:
-      - application/json
+        - application/json
       description: 使当前访问令牌失效
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
       produces:
-      - application/json
+        - application/json
       responses:
         "200":
           description: OK
@@ -641,28 +647,28 @@ paths:
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 用户登出
       tags:
-      - user
+        - user
   /api/user/profile:
     get:
       consumes:
-      - application/json
+        - application/json
       description: 获取当前登录用户的详细信息
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
       produces:
-      - application/json
+        - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_controller.UserProfileResponse'
+            $ref: "#/definitions/internal_controller.UserProfileResponse"
         "401":
           description: unauthorized
           schema:
@@ -672,56 +678,56 @@ paths:
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 获取用户信息
       tags:
-      - user
+        - user
   /api/user/refresh:
     post:
       consumes:
-      - application/json
+        - application/json
       description: 使用当前令牌获取一个新的访问令牌
       parameters:
-      - description: Bearer token
-        in: header
-        name: Authorization
-        required: true
-        type: string
+        - description: Bearer token
+          in: header
+          name: Authorization
+          required: true
+          type: string
       produces:
-      - application/json
+        - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_controller.TokenResponse'
+            $ref: "#/definitions/internal_controller.TokenResponse"
         "401":
           description: unauthorized
           schema:
             type: string
       security:
-      - BearerAuth: []
+        - BearerAuth: []
       summary: 刷新访问令牌
       tags:
-      - user
+        - user
   /api/user/register:
     post:
       consumes:
-      - application/json
+        - application/json
       description: 创建一个新的用户账户
       parameters:
-      - description: 注册信息
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/internal_controller.RegisterRequest'
+        - description: 注册信息
+          in: body
+          name: body
+          required: true
+          schema:
+            $ref: "#/definitions/internal_controller.RegisterRequest"
       produces:
-      - application/json
+        - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/internal_controller.TokenResponse'
+            $ref: "#/definitions/internal_controller.TokenResponse"
         "400":
           description: invalid request body
           schema:
@@ -736,7 +742,7 @@ paths:
             type: string
       summary: 用户注册
       tags:
-      - user
+        - user
 securityDefinitions:
   BearerAuth:
     in: header

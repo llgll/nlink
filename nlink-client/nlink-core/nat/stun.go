@@ -43,21 +43,21 @@ type STUNResult struct {
 func (c *STUNClient) Bind() (*STUNResult, error) {
 	conn, err := net.DialTimeout("udp", c.server, c.timeout)
 	if err != nil {
-		return nil, fmt.Errorf("connect STUN server failed: %w", err)
+		return nil, fmt.Errorf("连接 STUN 服务器失败: %w", err)
 	}
 	defer conn.Close()
 
 	// 构建STUN绑定请求
 	msg := buildBindingRequest()
 	if _, err := conn.Write(msg); err != nil {
-		return nil, fmt.Errorf("send STUN request failed: %w", err)
+		return nil, fmt.Errorf("发送 STUN 请求失败: %w", err)
 	}
 
 	conn.SetReadDeadline(time.Now().Add(c.timeout))
 	buf := make([]byte, 1024)
 	n, err := conn.Read(buf)
 	if err != nil {
-		return nil, fmt.Errorf("read STUN response failed: %w", err)
+		return nil, fmt.Errorf("读取 STUN 响应失败: %w", err)
 	}
 
 	return parseBindingResponse(buf[:n])
@@ -66,8 +66,8 @@ func (c *STUNClient) Bind() (*STUNResult, error) {
 func buildBindingRequest() []byte {
 	msg := make([]byte, 20)
 	binary.BigEndian.PutUint16(msg[0:2], stunBindingRequest)
-	binary.BigEndian.PutUint16(msg[2:4], 0)             // length
-	binary.BigEndian.PutUint32(msg[4:8], 0x2112A442)    // magic cookie
+	binary.BigEndian.PutUint16(msg[2:4], 0)          // length
+	binary.BigEndian.PutUint32(msg[4:8], 0x2112A442) // magic cookie
 	// Transaction ID (12 bytes)
 	for i := 8; i < 20; i++ {
 		msg[i] = byte(i)
@@ -77,11 +77,11 @@ func buildBindingRequest() []byte {
 
 func parseBindingResponse(data []byte) (*STUNResult, error) {
 	if len(data) < 20 {
-		return nil, fmt.Errorf("response too short")
+		return nil, fmt.Errorf("响应过短")
 	}
 	msgType := binary.BigEndian.Uint16(data[0:2])
 	if msgType != stunBindingResponse {
-		return nil, fmt.Errorf("unexpected message type: %d", msgType)
+		return nil, fmt.Errorf("未知的消息类型: %d", msgType)
 	}
 
 	// 解析属性
@@ -110,5 +110,5 @@ func parseBindingResponse(data []byte) (*STUNResult, error) {
 		}
 	}
 
-	return nil, fmt.Errorf("mapped address not found")
+	return nil, fmt.Errorf("未找到映射地址")
 }

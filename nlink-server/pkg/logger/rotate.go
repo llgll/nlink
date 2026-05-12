@@ -24,15 +24,19 @@ type RotateConfig struct {
 	MaxAge int
 	// Compress determines whether to gzip rotated log files.
 	Compress bool
+	// Daily enables daily log file mode. When true, each day gets its own
+	// log file named like "server-2006-01-02.log". Size-based rotation within
+	// the same day is still supported.
+	Daily bool
 }
 
 // rotatingWriter implements zapcore.WriteSyncer with log file rotation.
 type rotatingWriter struct {
-	cfg      *RotateConfig
-	mu       sync.Mutex
-	file     *os.File
-	size     int64
-	day      string // current day for daily rotation
+	cfg  *RotateConfig
+	mu   sync.Mutex
+	file *os.File
+	size int64
+	day  string // current day for daily rotation
 }
 
 // newRotatingWriter creates a new rotatingWriter.
@@ -66,6 +70,17 @@ func newRotatingWriter(cfg *RotateConfig) (zapcore.WriteSyncer, error) {
 	}
 
 	return w, nil
+}
+
+// NewRotatingWriter creates a new zapcore.WriteSyncer with log file rotation support.
+// This is the public API for creating a rotating writer from external packages.
+//
+// Supported features:
+//   - Daily mode: each day gets its own log file (e.g. server-2025-07-11.log)
+//   - Size-based rotation within the same day
+//   - Automatic cleanup of old log files based on MaxBackups and MaxAge
+func NewRotatingWriter(cfg *RotateConfig) (zapcore.WriteSyncer, error) {
+	return newRotatingWriter(cfg)
 }
 
 // Write implements io.Writer. It writes data to the log file and rotates if needed.
@@ -105,8 +120,16 @@ func (w *rotatingWriter) Sync() error {
 }
 
 // openFile opens or creates the log file.
+// In Daily mode, the filename includes the current date, e.g. "server-2025-07-11.log".
 func (w *rotatingWriter) openFile() error {
-	f, err := os.OpenFile(w.cfg.Filename, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	filename := w.cfg.Filename
+	if w.cfg.Daily {
+		ext := filepath.Ext(w.cfg.Filename)
+		base := strings.TrimSuffix(w.cfg.Filename, ext)
+		filename = fmt.Sprintf("%s-%s%s", base, w.day, ext)
+	}
+
+	f, err := os.OpenFile(filename, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
 		return fmt.Errorf("failed to open log file: %w", err)
 	}
@@ -123,12 +146,36 @@ func (w *rotatingWriter) openFile() error {
 }
 
 // rotate closes the current file, renames it, and opens a new one.
+// In Daily mode, day-change rotation simply opens a new date-named file,
+// while size-based rotation within the same day adds a timestamp suffix.
 func (w *rotatingWriter) rotate() error {
 	if w.file != nil {
 		w.file.Close()
 	}
 
-	// Generate rotated filename with timestamp
+	if w.cfg.Daily {
+		currentDay := time.Now().Format("2006-01-02")
+		if currentDay == w.day {
+			// Size-based rotation within the same day.
+			// Rename current daily file with a timestamp suffix.
+			ext := filepath.Ext(w.cfg.Filename)
+			base := strings.TrimSuffix(w.cfg.Filename, ext)
+			currentFile := fmt.Sprintf("%s-%s%s", base, w.day, ext)
+			timestamp := time.Now().Format("15-04-05")
+			rotatedName := fmt.Sprintf("%s-%s-%s%s", base, w.day, timestamp, ext)
+			os.Rename(currentFile, rotatedName)
+		}
+		// Update day and open new file.
+		w.day = currentDay
+		if err := w.openFile(); err != nil {
+			return err
+		}
+		go w.cleanOldFiles()
+		return nil
+	}
+
+	// Non-daily mode: original rotation logic.
+	// Generate rotated filename with timestamp.
 	timestamp := time.Now().Format("2006-01-02-15-04-05")
 	ext := filepath.Ext(w.cfg.Filename)
 	base := strings.TrimSuffix(w.cfg.Filename, ext)
@@ -154,6 +201,7 @@ func (w *rotatingWriter) rotate() error {
 }
 
 // cleanOldFiles removes log files that exceed MaxBackups or MaxAge.
+// In Daily mode, it matches files with date-based naming (e.g. server-2025-07-11.log).
 func (w *rotatingWriter) cleanOldFiles() {
 	dir := filepath.Dir(w.cfg.Filename)
 	base := filepath.Base(w.cfg.Filename)
@@ -178,7 +226,13 @@ func (w *rotatingWriter) cleanOldFiles() {
 			continue
 		}
 		name := entry.Name()
-		if !strings.HasPrefix(name, namePrefix) || name == base {
+
+		// Skip the base file (non-daily mode) or files without the prefix.
+		if !strings.HasPrefix(name, namePrefix) {
+			continue
+		}
+		// In non-daily mode, skip the base file itself.
+		if !w.cfg.Daily && name == base {
 			continue
 		}
 
@@ -187,7 +241,7 @@ func (w *rotatingWriter) cleanOldFiles() {
 			continue
 		}
 
-		// Remove files older than MaxAge
+		// Remove files older than MaxAge.
 		if info.ModTime().Before(cutoff) {
 			os.Remove(filepath.Join(dir, name))
 			continue
@@ -196,7 +250,7 @@ func (w *rotatingWriter) cleanOldFiles() {
 		files = append(files, logFile{name: name, modTime: info.ModTime()})
 	}
 
-	// Sort by modification time (newest first) and remove excess backups
+	// Sort by modification time (newest first) and remove excess backups.
 	if len(files) > w.cfg.MaxBackups {
 		sort.Slice(files, func(i, j int) bool {
 			return files[i].modTime.After(files[j].modTime)

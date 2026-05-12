@@ -27,14 +27,14 @@ type Manager interface {
 	GetRuleByCode(ctx context.Context, ruleCode string) (*domain.PortForwardRule, error)
 	// GetUserRules 返回指定用户的所有端口转发规则。
 	GetUserRules(ctx context.Context, userID int64) ([]*domain.PortForwardRule, error)
-	// GetRulesByDeviceCode 返回指定设备（通过设备 Code）作为源设备或目标设备的所有端口转发规则。
+	// GetRulesByDeviceCode 返回指定设备（通过设备 Code）作为本地设备或目标设备的所有端口转发规则。
 	GetRulesByDeviceCode(ctx context.Context, deviceCode string) ([]*domain.PortForwardRule, error)
 	// UpdateRule 更新一条已有的端口转发规则。
 	UpdateRule(ctx context.Context, rule *domain.PortForwardRule) error
 	// DeleteRule 删除一条端口转发规则，并清理关联的监听器和隧道资源。
 	DeleteRule(ctx context.Context, ruleID int64) error
 	// OnDeviceOnline 设备上线时被调用。
-	// 启动该设备作为源设备的监听器，并为等待该设备（作为目标设备）的规则发起打洞。
+	// 启动该设备作为本地设备的监听器，并为等待该设备（作为目标设备）的规则发起打洞。
 	OnDeviceOnline(deviceID int64)
 	// OnDeviceOffline 设备下线时被调用。
 	// 停止该设备上的监听器，关闭相关隧道，并将受影响的规则标记为等待状态。
@@ -50,7 +50,7 @@ type ruleState struct {
 	Rule *domain.PortForwardRule
 	// Listener 本端设备上的本地监听器（接收外部流量）。
 	Listener *Listener
-	// Tunnel 源设备与目标设备之间的 P2P 隧道。
+	// Tunnel 本地设备与目标设备之间的 P2P 隧道。
 	Tunnel *Tunnel
 	// Waiting 为 true 表示目标设备尚未上线，规则处于等待状态。
 	Waiting bool
@@ -215,7 +215,7 @@ func (m *manager) GetUserRules(ctx context.Context, userID int64) ([]*domain.Por
 	return rules, nil
 }
 
-// GetRulesByDeviceCode 根据设备 Code 查询该设备作为源设备或目标设备的所有端口转发规则。
+// GetRulesByDeviceCode 根据设备 Code 查询该设备作为本地设备或目标设备的所有端口转发规则。
 // 流程：通过缓存根据 deviceCode 查找设备 ID → 遍历规则列表筛选匹配的规则。
 // TODO: 当缓存未命中时，应回退查询设备数据库，再通过设备 ID 查询规则数据库。
 func (m *manager) GetRulesByDeviceCode(ctx context.Context, deviceCode string) ([]*domain.PortForwardRule, error) {
@@ -230,7 +230,7 @@ func (m *manager) GetRulesByDeviceCode(ctx context.Context, deviceCode string) (
 	defer m.mu.RUnlock()
 	var rules []*domain.PortForwardRule
 	for _, state := range m.rules {
-		if state.Rule.SourceDeviceID == deviceID || state.Rule.TargetDeviceID == deviceID {
+		if state.Rule.LocalDeviceID == deviceID || state.Rule.TargetDeviceID == deviceID {
 			rules = append(rules, state.Rule)
 		}
 	}
@@ -268,7 +268,7 @@ func (m *manager) DeleteRule(ctx context.Context, ruleID int64) error {
 	}
 
 	// 检查隧道是否仍被其他规则使用，如果没有则关闭并删除。
-	tunnelKey := tunnelKey(state.Rule.SourceDeviceID, state.Rule.TargetDeviceID)
+	tunnelKey := tunnelKey(state.Rule.LocalDeviceID, state.Rule.TargetDeviceID)
 	needed := m.isTunnelNeeded(tunnelKey, ruleID)
 	if !needed {
 		if tunnel, exists := m.tunnels[tunnelKey]; exists {
@@ -289,15 +289,15 @@ func (m *manager) DeleteRule(ctx context.Context, ruleID int64) error {
 
 // OnDeviceOnline 设备上线事件处理。
 // 做两件事：
-//  1. 启动该设备作为源设备且已启用的规则的本地监听器。
+//  1. 启动该设备作为本地设备且已启用的规则的本地监听器。
 //  2. 为等待该设备（作为目标设备）的规则发起打洞。
 func (m *manager) OnDeviceOnline(deviceID int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// 启动该设备作为源设备的规则的本地监听器。
+	// 启动该设备作为本地设备的规则的本地监听器。
 	for _, state := range m.rules {
-		if state.Rule.SourceDeviceID == deviceID && state.Rule.Status == domain.PortForwardStatusEnabled {
+		if state.Rule.LocalDeviceID == deviceID && state.Rule.Status == domain.PortForwardStatusEnabled {
 			m.startListener(state)
 		}
 	}
@@ -314,7 +314,7 @@ func (m *manager) OnDeviceOnline(deviceID int64) {
 // OnDeviceOffline 设备下线事件处理。
 // 做三件事：
 //  1. 关闭涉及该设备的所有活跃隧道（待实现）。
-//  2. 停止该设备作为源设备的规则的本地监听器。
+//  2. 停止该设备作为本地设备的规则的本地监听器。
 //  3. 将该设备作为目标设备的规则标记为等待状态。
 func (m *manager) OnDeviceOffline(deviceID int64) {
 	m.mu.Lock()
@@ -329,9 +329,9 @@ func (m *manager) OnDeviceOffline(deviceID int64) {
 		// delete(m.tunnels, key)
 	}
 
-	// 停止该设备作为源设备的监听器，并将该设备作为目标设备的规则标记为等待。
+	// 停止该设备作为本地设备的监听器，并将该设备作为目标设备的规则标记为等待。
 	for _, state := range m.rules {
-		if state.Rule.SourceDeviceID == deviceID && state.Listener != nil {
+		if state.Rule.LocalDeviceID == deviceID && state.Listener != nil {
 			state.Listener.Stop()
 		}
 		if state.Rule.TargetDeviceID == deviceID {
@@ -364,9 +364,9 @@ func (m *manager) startListener(state *ruleState) {
 }
 
 // startTunnel 为规则发起 P2P 打洞。
-// 如果源设备与目标设备之间已有活跃隧道则跳过（隧道可被同设备对的多条规则复用）。
+// 如果本地设备与目标设备之间已有活跃隧道则跳过（隧道可被同设备对的多条规则复用）。
 func (m *manager) startTunnel(rule *domain.PortForwardRule) {
-	key := tunnelKey(rule.SourceDeviceID, rule.TargetDeviceID)
+	key := tunnelKey(rule.LocalDeviceID, rule.TargetDeviceID)
 
 	m.mu.Lock()
 	// 隧道已存在，直接复用。
@@ -393,7 +393,7 @@ func (m *manager) startTunnel(rule *domain.PortForwardRule) {
 //   - excludeRuleID: 被排除的规则 ID（即正在删除的规则）
 func (m *manager) isTunnelNeeded(targetKey string, excludeRuleID int64) bool {
 	for _, state := range m.rules {
-		key := tunnelKey(state.Rule.SourceDeviceID, state.Rule.TargetDeviceID)
+		key := tunnelKey(state.Rule.LocalDeviceID, state.Rule.TargetDeviceID)
 		if key == targetKey && state.Rule.ID != excludeRuleID {
 			return true
 		}
@@ -404,9 +404,9 @@ func (m *manager) isTunnelNeeded(targetKey string, excludeRuleID int64) bool {
 // tunnelKey 生成隧道的唯一标识。
 // 将较小的设备 ID 放在前面，确保同一设备对的正反向规则共享同一条隧道。
 // 格式："较小设备ID:较大设备ID"
-func tunnelKey(sourceDeviceID, targetDeviceID int64) string {
-	if sourceDeviceID > targetDeviceID {
-		sourceDeviceID, targetDeviceID = targetDeviceID, sourceDeviceID
+func tunnelKey(localDeviceID, targetDeviceID int64) string {
+	if localDeviceID > targetDeviceID {
+		localDeviceID, targetDeviceID = targetDeviceID, localDeviceID
 	}
-	return fmt.Sprintf("%d:%d", sourceDeviceID, targetDeviceID)
+	return fmt.Sprintf("%d:%d", localDeviceID, targetDeviceID)
 }

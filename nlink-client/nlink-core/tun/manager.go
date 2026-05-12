@@ -36,27 +36,27 @@ func (m *Manager) Start(ip net.IP) error {
 	m.mu.Lock()
 	if m.running {
 		m.mu.Unlock()
-		return fmt.Errorf("TUN already running")
+		return fmt.Errorf("TUN 已在运行")
 	}
 	m.ip = ip
 	m.mu.Unlock()
 
-	logger.Infof("Creating TUN device %s with IP %s", m.name, ip)
+	logger.Infof("正在创建 TUN 设备 %s，IP: %s", m.name, ip)
 
 	if err := m.device.Create(m.name, ip, m.mtu); err != nil {
-		return fmt.Errorf("create TUN failed: %w", err)
+		return fmt.Errorf("创建 TUN 失败: %w", err)
 	}
 
 	// 添加路由
 	if err := m.route.AddRoute("10.200.0.0/16", m.name); err != nil {
-		logger.Warnf("Add route failed: %v", err)
+		logger.Warnf("添加路由失败: %v", err)
 	}
 
 	m.mu.Lock()
 	m.running = true
 	m.mu.Unlock()
 
-	logger.Infof("TUN device %s started", m.name)
+	logger.Infof("TUN 设备 %s 已启动", m.name)
 	return nil
 }
 
@@ -70,19 +70,19 @@ func (m *Manager) Stop() error {
 	m.running = false
 	m.mu.Unlock()
 
-	logger.Infof("Stopping TUN device %s", m.name)
+	logger.Infof("正在停止 TUN 设备 %s", m.name)
 
 	// 清理路由
 	if err := m.route.Cleanup(); err != nil {
-		logger.Warnf("Cleanup routes failed: %v", err)
+		logger.Warnf("清理路由失败: %v", err)
 	}
 
 	if err := m.device.Close(); err != nil {
-		return fmt.Errorf("close TUN failed: %w", err)
+		return fmt.Errorf("关闭 TUN 失败: %w", err)
 	}
 
 	close(m.stopCh)
-	logger.Infof("TUN device %s stopped", m.name)
+	logger.Infof("TUN 设备 %s 已停止", m.name)
 	return nil
 }
 

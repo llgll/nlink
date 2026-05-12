@@ -51,11 +51,11 @@ func (m *ReconnectMgr) Reconnect() {
 		}
 
 		m.client.setState(StateReconnecting)
-		logger.Infof("Reconnecting in %v...", currentInterval)
+		logger.Infof("将在 %v 后重连...", currentInterval)
 		time.Sleep(currentInterval)
 
 		if err := m.client.ReconnectNow(); err != nil {
-			logger.Errorf("Reconnect failed: %v", err)
+			logger.Errorf("重连失败: %v", err)
 			// 指数退避
 			currentInterval *= 2
 			if currentInterval > m.maxInterval {
@@ -64,7 +64,7 @@ func (m *ReconnectMgr) Reconnect() {
 			continue
 		}
 
-		logger.Infof("Reconnected successfully")
+		logger.Infof("重连成功")
 		m.client.setState(StateConnected)
 		return
 	}

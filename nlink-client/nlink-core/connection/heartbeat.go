@@ -44,7 +44,7 @@ func (m *HeartbeatMgr) Start() {
 	m.lastResp = time.Now()
 	m.mu.Unlock()
 
-	logger.Debugf("Heartbeat started (interval: %v, timeout: %v)", m.interval, m.timeout)
+	logger.Debugf("心跳已启动 (间隔: %v, 超时: %v)", m.interval, m.timeout)
 
 	ticker := time.NewTicker(m.interval)
 	defer ticker.Stop()
@@ -55,11 +55,11 @@ func (m *HeartbeatMgr) Start() {
 			return
 		case <-ticker.C:
 			if err := m.sendHeartbeat(); err != nil {
-				logger.Errorf("Heartbeat send failed: %v", err)
+				logger.Errorf("心跳发送失败: %v", err)
 			}
 			// 检查超时
 			if time.Since(m.lastResp) > m.timeout {
-				logger.Warnf("Heartbeat timeout, triggering reconnect")
+				logger.Warnf("心跳超时，触发重连")
 				m.client.setState(StateDisconnected)
 				if m.client.reconnectMgr != nil {
 					go m.client.reconnectMgr.Reconnect()

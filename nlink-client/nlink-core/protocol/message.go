@@ -28,6 +28,14 @@ const (
 	MsgTypePortFwdSync       = "portforward_sync"
 	MsgTypePortFwdPunch      = "portforward_punch"
 	MsgTypeVirtualIPAssigned = "virtual_ip_assigned"
+
+	// Mesh management messages
+	MsgTypeMeshDeviceJoined = "mesh_device_joined"
+	MsgTypeMeshDeviceLeft   = "mesh_device_left"
+
+	// Port forward rule incremental messages
+	MsgTypePortForwardRuleAdded   = "portforward_rule_added"
+	MsgTypePortForwardRuleDeleted = "portforward_rule_deleted"
 )
 
 // NewMessage 创建新消息
@@ -109,4 +117,33 @@ type PortForwardRulePayload struct {
 // PortForwardSyncPayload 端口转发规则同步
 type PortForwardSyncPayload struct {
 	Rules []PortForwardRulePayload `json:"rules"`
+}
+
+// MeshDeviceJoinedPayload 组网设备加入
+type MeshDeviceJoinedPayload struct {
+	DeviceCode string `json:"device_code"`
+	DeviceName string `json:"device_name"`
+	VirtualIP  string `json:"virtual_ip"`
+	Status     string `json:"status"`
+}
+
+// MeshDeviceLeftPayload 组网设备移除
+type MeshDeviceLeftPayload struct {
+	DeviceCode string `json:"device_code"`
+}
+
+// PortForwardRuleAddedPayload 端口转发规则新增
+type PortForwardRuleAddedPayload struct {
+	RuleCode         string `json:"rule_code"`
+	SourceDeviceCode string `json:"source_device_code"`
+	TargetDeviceCode string `json:"target_device_code"`
+	Protocol         string `json:"protocol"`
+	LocalPort        int    `json:"local_port"`
+	TargetPort       int    `json:"target_port"`
+	Status           string `json:"status"`
+}
+
+// PortForwardRuleDeletedPayload 端口转发规则删除
+type PortForwardRuleDeletedPayload struct {
+	RuleCode string `json:"rule_code"`
 }

@@ -339,7 +339,7 @@ QUIC 握手（内置 TLS 1.3，1-RTT）
         （所有字段使用 COALESCE 保护，空值不覆盖已有数据）
     │
     ▼
-返回 auth_resp：{device_id, assigned_ip}
+返回 auth_resp：{device_code}
 ```
 
 **连接管理要点**：
@@ -359,7 +359,7 @@ QUIC 握手（内置 TLS 1.3，1-RTT）
 | 消息类型 | 方向 | 处理模块 | 说明 |
 |---------|------|---------|------|
 | `auth` | 客户端→服务端 | quic.handler | 认证（token + device_key + device_name + lan_ip + os_type） |
-| `auth_resp` | 服务端→客户端 | quic.handler | 认证响应（device_id, assigned_ip） |
+| `auth_resp` | 服务端→客户端 | quic.handler | 认证响应（device_code） |
 | `heartbeat` | 客户端→服务端 | cache | 心跳（仅 timestamp，仅更新缓存） |
 | `heartbeat_resp` | 服务端→客户端 | cache | 心跳响应（timestamp） |
 | `punch_request` | 客户端→服务端 | p2p.signaler | P2P 打洞请求 |
@@ -528,6 +528,12 @@ type TokenRefreshResp struct {
 返回：device_id（自增ID）+ assigned_ip（已分配虚拟IP）
 ```
 
+设备上线 → 更新设备状态 → 推送上线数据给刚上线的设备 + 广播给其他在线设备
+
+【上线后增量消息广播】
+→ 服务端向除当前设备外的所有在线设备广播 device_online 消息
+→ 注意：全量数据（设备列表、端口转发规则、组网设备列表）由客户端上线后主动通过HTTP接口拉取
+
 **心跳处理**：
 - 心跳仅携带 timestamp
 - 服务端仅更新内存缓存中的 LastSeen 时间
@@ -657,6 +663,11 @@ type PortForwardCreateReq struct {
 }
 ```
 
+创建规则时必须校验源设备和目标设备是否都在线：
+- 查询缓存确认源设备 Online=true，否则返回错误"源设备离线，无法创建规则"
+- 查询缓存确认目标设备 Online=true，否则返回错误"目标设备离线，无法创建规则"
+- 双端在线才允许创建，创建后推送 portforward_rule_added 增量消息给源设备和目标设备
+
 **信令消息类型**：
 
 ```go
@@ -685,6 +696,29 @@ type PortForwardTunnelStatus struct {
     Status         int    `json:"status"`           // 0=断开 1=已连接 2=中转模式
 }
 ```
+
+#### 增量消息架构设计
+
+**设计原则**：全量数据通过HTTP接口拉取（设备上线时一次性），增量消息通过QUIC信令流推送（持续）。
+
+**6种增量消息类型**：
+
+| 消息类型 | 触发事件 | 推送范围 | 载荷 |
+|----------|----------|----------|------|
+| `device_online` | 设备上线 | 除触发设备外的所有在线设备 | 设备基本信息 |
+| `device_offline` | 设备下线 | 除触发设备外的所有在线设备 | 设备ID |
+| `mesh_device_joined` | 设备加入组网 | 除触发设备外的所有在线设备 | 设备Code + 虚拟IP |
+| `mesh_device_left` | 设备移除组网 | 除触发设备外的所有在线设备 | 设备Code |
+| `portforward_rule_added` | 新增端口转发规则 | 源设备 + 目标设备 | 规则详情 |
+| `portforward_rule_deleted` | 删除端口转发规则 | 源设备 + 目标设备 | 规则Code |
+
+**服务端实现要点**：
+- 设备上线时：调用 `BroadcastToOthers(deviceID, deviceOnlineMsg)` 广播 device_online
+- 设备下线时：调用 `BroadcastToOthers(deviceID, deviceOfflineMsg)` 广播 device_offline
+- 设备加入组网时：调用 `BroadcastToOthers(deviceID, meshJoinedMsg)` 广播 mesh_device_joined
+- 设备移除组网时：调用 `BroadcastToOthers(deviceID, meshLeftMsg)` 广播 mesh_device_left
+- 创建端口转发规则后：调用 `SendToDevice(sourceDeviceID, ruleAddedMsg)` + `SendToDevice(targetDeviceID, ruleAddedMsg)`
+- 删除端口转发规则后：调用 `SendToDevice(sourceDeviceID, ruleDeletedMsg)` + `SendToDevice(targetDeviceID, ruleDeletedMsg)`
 
 ---
 
@@ -799,6 +833,14 @@ type PortForwardRuleCache struct {
   │                                    │   （更新缓存 + 数据库）
   │◄──⑨返回 auth_resp────────────────│
   │   {device_id, assigned_ip}         │
+  │                                    │──上线后增量消息广播：
+  │                                    │   └── 推送给除当前设备外的所有在线设备：
+  │                                    │       device_online 消息
+  │                                    │
+  │                                    │──全量数据由客户端主动通过HTTP接口拉取：
+  │                                    │   GET /api/devices（设备列表）
+  │                                    │   GET /api/rules（端口转发规则）
+  │                                    │   GET /api/mesh/devices（组网设备列表）
   │                                    │
   │──⑩启动心跳（每3秒, timestamp）───►│──⑪更新缓存 LastSeen
   │◄──⑫心跳响应（timestamp）─────────│
@@ -1110,7 +1152,7 @@ JSON Body格式：
 | type | 方向 | 说明 |
 |------|------|------|
 | `auth` | 客户端→服务端 | 认证（token, device_key, device_name, lan_ip, os_type） |
-| `auth_resp` | 服务端→客户端 | 认证响应（success, device_id, assigned_ip, error） |
+| `auth_resp` | 服务端→客户端 | 认证响应（success, device_code, error） |
 | `heartbeat` | 客户端→服务端 | 心跳（仅 timestamp） |
 | `heartbeat_resp` | 服务端→客户端 | 心跳响应（timestamp） |
 | `device_online` | 服务端→客户端 | 设备上线通知广播 |
@@ -1151,8 +1193,7 @@ JSON Body格式：
   "request_id": "req-12345",
   "payload": {
     "success": true,
-    "device_id": 123,
-    "assigned_ip": "10.10.0.1",
+    "device_code": "01JEXXXXXXXXXXXXXXXXXXX",
     "error": ""
   }
 }

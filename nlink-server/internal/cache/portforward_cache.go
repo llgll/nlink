@@ -8,9 +8,9 @@ import (
 // PortForwardRuleCache holds cached information about a port forwarding rule.
 type PortForwardRuleCache struct {
 	RuleID         string
-	SourceDeviceID string
+	LocalDeviceID  string
 	TargetDeviceID string
-	SourcePort     int
+	LocalPort      int
 	TargetPort     int
 	Protocol       string // "tcp", "udp"
 	Enabled        bool
@@ -19,7 +19,7 @@ type PortForwardRuleCache struct {
 }
 
 // PortForwardCache provides a concurrent cache for port forwarding rules.
-// Key: SourceDeviceID, Value: []*PortForwardRuleCache (rules sourced from that device).
+// Key: LocalDeviceID, Value: []*PortForwardRuleCache (rules for that local device).
 type PortForwardCache struct {
 	data sync.Map
 }
@@ -29,15 +29,15 @@ func NewPortForwardCache() *PortForwardCache {
 	return &PortForwardCache{}
 }
 
-// Set stores the list of port forwarding rules for a source device.
-func (c *PortForwardCache) Set(sourceDeviceID string, rules []*PortForwardRuleCache) {
-	c.data.Store(sourceDeviceID, rules)
+// Set stores the list of port forwarding rules for a local device.
+func (c *PortForwardCache) Set(localDeviceID string, rules []*PortForwardRuleCache) {
+	c.data.Store(localDeviceID, rules)
 }
 
-// Get retrieves port forwarding rules for a source device.
+// Get retrieves port forwarding rules for a local device.
 // Returns nil if not found.
-func (c *PortForwardCache) Get(sourceDeviceID string) []*PortForwardRuleCache {
-	val, ok := c.data.Load(sourceDeviceID)
+func (c *PortForwardCache) Get(localDeviceID string) []*PortForwardRuleCache {
+	val, ok := c.data.Load(localDeviceID)
 	if !ok {
 		return nil
 	}
@@ -45,31 +45,31 @@ func (c *PortForwardCache) Get(sourceDeviceID string) []*PortForwardRuleCache {
 	return rules
 }
 
-// Delete removes all port forwarding rules for a source device.
-func (c *PortForwardCache) Delete(sourceDeviceID string) {
-	c.data.Delete(sourceDeviceID)
+// Delete removes all port forwarding rules for a local device.
+func (c *PortForwardCache) Delete(localDeviceID string) {
+	c.data.Delete(localDeviceID)
 }
 
-// Has checks if a source device has any port forwarding rules.
-func (c *PortForwardCache) Has(sourceDeviceID string) bool {
-	_, ok := c.data.Load(sourceDeviceID)
+// Has checks if a local device has any port forwarding rules.
+func (c *PortForwardCache) Has(localDeviceID string) bool {
+	_, ok := c.data.Load(localDeviceID)
 	return ok
 }
 
-// AddRule appends a port forwarding rule for a source device.
-// If the source device has no existing rules, a new slice is created.
+// AddRule appends a port forwarding rule for a local device.
+// If the local device has no existing rules, a new slice is created.
 func (c *PortForwardCache) AddRule(rule *PortForwardRuleCache) {
-	val, loaded := c.data.LoadOrStore(rule.SourceDeviceID, []*PortForwardRuleCache{rule})
+	val, loaded := c.data.LoadOrStore(rule.LocalDeviceID, []*PortForwardRuleCache{rule})
 	if loaded {
 		existing, _ := val.([]*PortForwardRuleCache)
 		existing = append(existing, rule)
-		c.data.Store(rule.SourceDeviceID, existing)
+		c.data.Store(rule.LocalDeviceID, existing)
 	}
 }
 
-// RemoveRule removes a specific rule by RuleID from a source device.
-func (c *PortForwardCache) RemoveRule(sourceDeviceID, ruleID string) {
-	rules := c.Get(sourceDeviceID)
+// RemoveRule removes a specific rule by RuleID from a local device.
+func (c *PortForwardCache) RemoveRule(localDeviceID, ruleID string) {
+	rules := c.Get(localDeviceID)
 	if rules == nil {
 		return
 	}
@@ -82,9 +82,9 @@ func (c *PortForwardCache) RemoveRule(sourceDeviceID, ruleID string) {
 	}
 
 	if len(filtered) == 0 {
-		c.data.Delete(sourceDeviceID)
+		c.data.Delete(localDeviceID)
 	} else {
-		c.data.Store(sourceDeviceID, filtered)
+		c.data.Store(localDeviceID, filtered)
 	}
 }
 
@@ -103,16 +103,16 @@ func (c *PortForwardCache) GetByTargetDevice(targetDeviceID string) []*PortForwa
 	return matched
 }
 
-// Range iterates over all source device entries in the cache.
-func (c *PortForwardCache) Range(fn func(sourceDeviceID string, rules []*PortForwardRuleCache) bool) {
+// Range iterates over all local device entries in the cache.
+func (c *PortForwardCache) Range(fn func(localDeviceID string, rules []*PortForwardRuleCache) bool) {
 	c.data.Range(func(key, val any) bool {
-		sourceDeviceID, _ := key.(string)
+		localDeviceID, _ := key.(string)
 		rules, _ := val.([]*PortForwardRuleCache)
-		return fn(sourceDeviceID, rules)
+		return fn(localDeviceID, rules)
 	})
 }
 
-// Len returns the total number of source devices with port forwarding rules.
+// Len returns the total number of local devices with port forwarding rules.
 func (c *PortForwardCache) Len() int {
 	count := 0
 	c.data.Range(func(_, _ any) bool {

@@ -19,10 +19,10 @@ func NewFallback(relayAddr string, logger *zap.Logger) *Fallback {
 }
 
 // ShouldFallback determines if a relay fallback is needed based on punch results.
-func (f *Fallback) ShouldFallback(sourceDeviceID, targetDeviceID int64, punchAttempts int, maxRetry int) bool {
+func (f *Fallback) ShouldFallback(localDeviceID, targetDeviceID int64, punchAttempts int, maxRetry int) bool {
 	if punchAttempts >= maxRetry {
 		f.logger.Info("punch attempts exhausted, falling back to relay",
-			zap.Int64("source", sourceDeviceID),
+			zap.Int64("local", localDeviceID),
 			zap.Int64("target", targetDeviceID),
 			zap.Int("attempts", punchAttempts),
 		)
@@ -32,9 +32,9 @@ func (f *Fallback) ShouldFallback(sourceDeviceID, targetDeviceID int64, punchAtt
 }
 
 // RelayForward establishes a relay connection and forwards data.
-func (f *Fallback) RelayForward(sourceDeviceID, targetDeviceID int64, ruleID int64) error {
+func (f *Fallback) RelayForward(localDeviceID, targetDeviceID int64, ruleID int64) error {
 	f.logger.Info("initiating relay fallback",
-		zap.Int64("source", sourceDeviceID),
+		zap.Int64("local", localDeviceID),
 		zap.Int64("target", targetDeviceID),
 		zap.Int64("ruleID", ruleID),
 		zap.String("relayAddr", f.relayAddr),

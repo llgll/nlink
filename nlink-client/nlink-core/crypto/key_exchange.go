@@ -17,7 +17,7 @@ func NewKeyExchange() (*KeyExchange, error) {
 	curve := ecdh.X25519()
 	privateKey, err := curve.GenerateKey(rand.Reader)
 	if err != nil {
-		return nil, fmt.Errorf("generate key failed: %w", err)
+		return nil, fmt.Errorf("生成密钥失败: %w", err)
 	}
 	return &KeyExchange{
 		privateKey: privateKey,
@@ -29,11 +29,11 @@ func NewKeyExchange() (*KeyExchange, error) {
 func (k *KeyExchange) ComputeSharedSecret(remotePublicKey []byte) ([]byte, error) {
 	remoteKey, err := ecdh.X25519().NewPublicKey(remotePublicKey)
 	if err != nil {
-		return nil, fmt.Errorf("invalid remote public key: %w", err)
+		return nil, fmt.Errorf("无效的远程公钥: %w", err)
 	}
 	sharedSecret, err := k.privateKey.ECDH(remoteKey)
 	if err != nil {
-		return nil, fmt.Errorf("ECDH failed: %w", err)
+		return nil, fmt.Errorf("ECDH 计算失败: %w", err)
 	}
 	return sharedSecret, nil
 }

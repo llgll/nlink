@@ -17,7 +17,7 @@ type KeyManager struct {
 func NewKeyManager() (*KeyManager, error) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return nil, fmt.Errorf("generate ed25519 key failed: %w", err)
+		return nil, fmt.Errorf("生成 ed25519 密钥失败: %w", err)
 	}
 	return &KeyManager{
 		privateKey: priv,
@@ -28,7 +28,7 @@ func NewKeyManager() (*KeyManager, error) {
 // LoadKeyManager 从字节加载密钥
 func LoadKeyManager(privateKeyBytes []byte) (*KeyManager, error) {
 	if len(privateKeyBytes) != ed25519.PrivateKeySize {
-		return nil, fmt.Errorf("invalid private key size")
+		return nil, fmt.Errorf("无效的私钥长度")
 	}
 	priv := ed25519.PrivateKey(privateKeyBytes)
 	return &KeyManager{

@@ -16,7 +16,7 @@ type ChaCha20Poly1305 struct {
 func NewChaCha20Poly1305(key []byte) (*ChaCha20Poly1305, error) {
 	aead, err := chacha20poly1305.New(key)
 	if err != nil {
-		return nil, fmt.Errorf("create chacha20 failed: %w", err)
+		return nil, fmt.Errorf("创建 chacha20 失败: %w", err)
 	}
 	return &ChaCha20Poly1305{aead: aead}, nil
 }
@@ -24,7 +24,7 @@ func NewChaCha20Poly1305(key []byte) (*ChaCha20Poly1305, error) {
 // Encrypt 加密
 func (c *ChaCha20Poly1305) Encrypt(plaintext, nonce []byte) ([]byte, error) {
 	if len(nonce) != c.aead.NonceSize() {
-		return nil, fmt.Errorf("invalid nonce size")
+		return nil, fmt.Errorf("无效的 nonce 长度")
 	}
 	return c.aead.Seal(nil, nonce, plaintext, nil), nil
 }
@@ -32,7 +32,7 @@ func (c *ChaCha20Poly1305) Encrypt(plaintext, nonce []byte) ([]byte, error) {
 // Decrypt 解密
 func (c *ChaCha20Poly1305) Decrypt(ciphertext, nonce []byte) ([]byte, error) {
 	if len(nonce) != c.aead.NonceSize() {
-		return nil, fmt.Errorf("invalid nonce size")
+		return nil, fmt.Errorf("无效的 nonce 长度")
 	}
 	return c.aead.Open(nil, nonce, ciphertext, nil)
 }
