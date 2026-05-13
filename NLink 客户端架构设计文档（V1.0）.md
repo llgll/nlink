@@ -1857,6 +1857,53 @@ nlink.exe logs                    # 查看日志
 nlink.exe logs -f                 # 实时日志
 ```
 
+#### 4.2.4 一键安装方案（优化点）
+
+**目标：** 用户只需在管理后台复制一行命令，粘贴到 PowerShell 执行即可完成安装，程序在后台永久运行。
+
+**用户操作流程：**
+```
+管理后台 → 点击「安装客户端」→ 复制命令
+    ↓
+以管理员身份打开 PowerShell → 粘贴命令 → 回车
+    ↓
+Token 已内嵌在命令中，无需手动输入
+    ↓
+自动下载 nlink.exe → 写入配置 → 注册服务 → 启动服务
+    ↓
+服务在后台永久运行（开机自启、崩溃自恢复）
+```
+
+**一键命令格式：**
+```powershell
+powershell -ep bypass -c "irm https://v-nlink.com/d/{TOKEN}|iex"
+```
+
+**脚本实现要点（服务端托管 `install.ps1`）：**
+
+```powershell
+# 1. 从 URL 提取 Token（短链接映射）
+# 2. 自动提权（检测管理员权限，否则弹 UAC）
+# 3. 下载 nlink.exe（从 CDN）
+# 4. 生成 config.yaml（内嵌 Token）
+# 5. 注册 Windows 服务（sc create NLink ... start= auto）
+# 6. 启动服务（net start NLink）
+# 7. 输出安装结果
+```
+
+**后端配合：**
+```
+短链接映射:
+  https://v-nlink.com/d/{TOKEN}
+  → 302 重定向到 https://v-nlink.com/install.ps1?token={TOKEN}
+
+文件托管:
+  https://v-nlink.com/download/nlink.exe  ← 存放编译好的主程序
+  https://v-nlink.com/install.ps1         ← 安装脚本
+```
+
+**优先级：** 低（优化点，正式发布后迭代）
+
 ### 4.3 Linux平台实现
 
 #### 4.3.1 TUN设备操作

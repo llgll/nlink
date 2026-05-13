@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/nlink/nlink-server/config"
@@ -312,7 +313,10 @@ func (m *manager) GetUserDevices(ctx context.Context, userID int64) ([]*domain.D
 		m.cache.SetDeviceKeyMapping(d.DeviceKey, state)
 		m.cache.AddUserDevice(d.UserID, d.ID)
 	}
-
+	// TODO dbDevices 根据 status 倒叙排序
+	sort.Slice(dbDevices, func(i, j int) bool {
+		return dbDevices[i].Status > dbDevices[j].Status
+	})
 	return dbDevices, nil
 }
 

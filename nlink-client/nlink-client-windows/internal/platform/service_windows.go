@@ -49,7 +49,9 @@ func (s *WindowsService) Install() error {
 	}
 
 	// 创建服务
-	svcCreate, err := m.CreateService(s.serviceName, exePath, mgr.Config{
+	// 第二个参数是完整命令行（exe + 参数），SCM 会按此调用
+	cmdLine := fmt.Sprintf(`"%s" service run`, exePath)
+	svcCreate, err := m.CreateService(s.serviceName, cmdLine, mgr.Config{
 		DisplayName: s.displayName,
 		StartType:   mgr.StartAutomatic,
 		Description: "NLink 去中心化P2P虚拟内网客户端",

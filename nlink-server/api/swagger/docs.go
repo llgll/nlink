@@ -914,9 +914,9 @@ const docTemplate = `{
                     "description": "ID is the primary key of the rule.\nID 是规则的主键。",
                     "type": "integer"
                 },
-                "local_device_id": {
-                    "description": "LocalDeviceID is the ID of the local device that listens for incoming connections.\nLocalDeviceID 是本地设备的ID，负责监听入站连接。",
-                    "type": "integer"
+                "local_device_code": {
+                    "description": "LocalDeviceCode is the device_code of the local device that listens for incoming connections.\nLocalDeviceCode 是本地设备的 device_code，负责监听入站连接。",
+                    "type": "string"
                 },
                 "local_port": {
                     "description": "LocalPort is the port on the local device to listen on.\nLocalPort 是本地设备上监听的端口。",
@@ -943,9 +943,9 @@ const docTemplate = `{
                         }
                     ]
                 },
-                "target_device_id": {
-                    "description": "TargetDeviceID is the ID of the device that receives the forwarded traffic.\nTargetDeviceID 是接收转发流量的设备ID。",
-                    "type": "integer"
+                "target_device_code": {
+                    "description": "TargetDeviceCode is the device_code of the device that receives the forwarded traffic.\nTargetDeviceCode 是接收转发流量的设备的 device_code。",
+                    "type": "string"
                 },
                 "target_port": {
                     "description": "TargetPort is the port on the target device to forward traffic to.\nTargetPort 是目标设备上转发流量到的端口。",

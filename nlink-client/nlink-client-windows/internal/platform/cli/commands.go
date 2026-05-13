@@ -240,6 +240,35 @@ func newServiceCommand() *cobra.Command {
 				return nil
 			},
 		},
+		// run: 被 SCM 调用，以 Windows 服务方式运行
+		&cobra.Command{
+			Use:   "run",
+			Short: "以 Windows 服务方式运行（由 SCM 调用）",
+			Long:  "此命令由 Windows 服务控制管理器（SCM）内部调用，用户不应直接执行。",
+			RunE: func(cmd *cobra.Command, args []string) error {
+				cfg, err := config.Load()
+				if err != nil {
+					return fmt.Errorf("加载配置失败: %w", err)
+				}
+
+				if cfg.Auth.Token == "" {
+					return fmt.Errorf("Token 未配置，请先执行 'nlink.exe config set-token <TOKEN>'")
+				}
+
+				tunDevice := platform.NewWintunDevice()
+				tunRoute := platform.NewWindowsRoute()
+				deviceIdentity := platform.NewDeviceIdentity()
+
+				k = kernel.New(tunDevice, tunRoute)
+				k.SetToken(cfg.Auth.Token)
+				k.SetServerURL(cfg.Server.QuicURL)
+				k.SetHttpURL(cfg.Server.HttpURL)
+				k.SetDeviceIdentity(deviceIdentity)
+				k.SetOSType(1)
+
+				return platform.RunAsService(k)
+			},
+		},
 	)
 
 	return serviceCmd

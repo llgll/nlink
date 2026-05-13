@@ -55,6 +55,8 @@ export const useRuleStore = defineStore("rule", () => {
   /**
    * 创建规则
    * @param {Object} data - 规则数据
+   * @returns {Promise<Object>} 创建的规则对象
+   * @throws {Error} 接口调用失败时抛出错误（已在本地兜底保存）
    */
   async function addRule(data) {
     try {
@@ -63,12 +65,12 @@ export const useRuleStore = defineStore("rule", () => {
       rules.value.push(newRule);
       await db.rules.add(newRule);
       return newRule;
-    } catch {
-      // API 失败时添加到本地
+    } catch (err) {
+      // API 失败时添加到本地兜底
       const localRule = { ...data, id: Date.now(), status: "active" };
       rules.value.push(localRule);
       await db.rules.add(localRule);
-      return localRule;
+      throw err;
     }
   }
 

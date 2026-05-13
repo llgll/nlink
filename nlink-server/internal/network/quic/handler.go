@@ -92,12 +92,12 @@ func (h *Handler) HandleSignaling(conn *Connection, stream quic.Stream) {
 
 // dispatch routes a message to the appropriate handler based on its type.
 func (h *Handler) dispatch(conn *Connection, msg *protocol.Message) *protocol.Message {
-	h.logger.Info("quic-message",
-		zap.String("type", string(msg.Type)),
-		zap.Int64("deviceID", msg.DeviceID),
-		zap.String("deviceCode", msg.DeviceCode),
-		zap.ByteString("payload", msg.Payload),
-	)
+	// h.logger.Info("quic-message",
+	// 	zap.String("type", string(msg.Type)),
+	// 	zap.Int64("deviceID", msg.DeviceID),
+	// 	zap.String("deviceCode", msg.DeviceCode),
+	// 	zap.ByteString("payload", msg.Payload),
+	// )
 	switch msg.Type {
 	case protocol.MsgTypeAuth:
 		return h.handleAuth(conn, msg)
@@ -123,6 +123,12 @@ func (h *Handler) dispatch(conn *Connection, msg *protocol.Message) *protocol.Me
 
 // handleAuth processes authentication messages.
 func (h *Handler) handleAuth(conn *Connection, msg *protocol.Message) *protocol.Message {
+	h.logger.Info("QUIC-授权信息",
+		zap.String("type", string(msg.Type)),
+		zap.Int64("deviceID", msg.DeviceID),
+		zap.String("deviceCode", msg.DeviceCode),
+		zap.ByteString("payload", msg.Payload),
+	)
 	var payload protocol.AuthPayload
 	if err := protocol.UnmarshalPayload(msg.Payload, &payload); err != nil {
 		return h.errorResponse(msg.RequestID, 400, "invalid auth payload")
@@ -190,6 +196,8 @@ func (h *Handler) handleAuth(conn *Connection, msg *protocol.Message) *protocol.
 	// ⑤ 标记设备上线
 	conn.SetDeviceID(dev.ID)
 
+	// connID 是服务器连接 map 的查找 key（当前使用 remoteAddr，未来可改用 UUID）
+	connID := conn.RemoteAddr()
 	publicAddr := conn.RemoteAddr()
 	localAddr := payload.LanIP
 	if localAddr == "" && dev.LanIP.Valid {
@@ -200,7 +208,7 @@ func (h *Handler) handleAuth(conn *Connection, msg *protocol.Message) *protocol.
 		deviceName = dev.DeviceName
 	}
 
-	if err := h.deviceMgr.DeviceOnline(context.Background(), dev.ID, publicAddr, deviceName, publicAddr, localAddr); err != nil {
+	if err := h.deviceMgr.DeviceOnline(context.Background(), dev.ID, connID, deviceName, publicAddr, localAddr); err != nil {
 		h.logger.Error("failed to mark device online",
 			zap.Int64("deviceID", dev.ID),
 			zap.Error(err),

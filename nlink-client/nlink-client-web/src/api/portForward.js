@@ -13,7 +13,7 @@ export function getPortForwards(deviceCode) {
 
 /**
  * 创建端口转发规则
- * @param {Object} data - { rule_name, source_device_id, target_device_id, protocol, local_port, target_port }
+ * @param {Object} data - { rule_name, local_device_code, local_port, protocol, target_device_code, target_port }
  */
 export function addPortForward(data) {
   return request.post("/rules", data);
